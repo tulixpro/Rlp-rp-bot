@@ -155,7 +155,7 @@ def login():
 @web.get("/dashboard")
 def dashboard():
  if not session.get("admin"):return redirect("/")
- keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
+ keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
 @web.post("/save")
 def save():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
@@ -172,6 +172,81 @@ def announce():
  return redirect("/dashboard")
 @web.get("/logout")
 def logout():session.clear();return redirect("/")
+
+# Security logging and RP service numbers
+db.execute("CREATE TABLE IF NOT EXISTS service_numbers(gid TEXT, uid TEXT, job TEXT, number TEXT, created_at TEXT, PRIMARY KEY(gid,uid))")
+db.commit()
+
+async def send_security_log(guild, text):
+    channel_id = cfg("security_log_channel")
+    if not channel_id:
+        return
+    channel = guild.get_channel(int(channel_id))
+    if channel:
+        try:
+            await channel.send(text[:1900])
+        except discord.HTTPException as error:
+            print("Sicherheitslog konnte nicht gesendet werden:", error)
+
+@bot.event
+async def on_message_delete(message):
+    if message.guild and not message.author.bot:
+        await send_security_log(message.guild, f"🗑️ **Nachricht gelöscht**\\nKanal: {message.channel.mention}\\nAutor: {message.author.mention} ({message.author.id})")
+
+@bot.event
+async def on_message_edit(before, after):
+    if before.guild and not before.author.bot and before.content != after.content:
+        await send_security_log(before.guild, f"✏️ **Nachricht bearbeitet**\\nKanal: {before.channel.mention}\\nAutor: {before.author.mention} ({before.author.id})")
+
+@bot.event
+async def on_member_update(before, after):
+    if before.guild and before.roles != after.roles:
+        added = [r.name for r in after.roles if r not in before.roles]
+        removed = [r.name for r in before.roles if r not in after.roles]
+        details = []
+        if added: details.append("Hinzugefügt: " + ", ".join(added[:8]))
+        if removed: details.append("Entfernt: " + ", ".join(removed[:8]))
+        await send_security_log(after.guild, f"🛡️ **Rollenänderung**\\nMitglied: {after.mention} ({after.id})\\n" + ("\\n".join(details) or "Rollen geändert"))
+
+@bot.event
+async def on_guild_channel_update(before, after):
+    await send_security_log(after.guild, f"🧰 **Kanal geändert**\\nKanal: {after.mention} ({after.id})")
+
+@bot.event
+async def on_guild_role_update(before, after):
+    await send_security_log(after.guild, f"🛡️ **Serverrolle geändert**\\nRolle: **{after.name}** ({after.id})")
+
+@bot.event
+async def on_member_ban(guild, user):
+    await send_security_log(guild, f"⛔ **Mitglied gebannt**\\nNutzer: {user} ({user.id})")
+
+@bot.tree.command(name="dienstnummer", description="RP-Beruf auswählen und Dienstnummer erhalten")
+@app_commands.describe(beruf="Wähle deinen RP-Beruf")
+@app_commands.choices(beruf=[
+    app_commands.Choice(name="Polizei", value="Polizei"),
+    app_commands.Choice(name="Feuerwehr", value="Feuerwehr"),
+    app_commands.Choice(name="Rettungsdienst", value="Rettungsdienst"),
+    app_commands.Choice(name="Verwaltung", value="Verwaltung")
+])
+async def dienstnummer(i: discord.Interaction, beruf: app_commands.Choice[str]):
+    if not i.guild:
+        return await i.response.send_message("Dieser Befehl funktioniert nur auf einem Server.", ephemeral=True)
+    existing = db.execute("SELECT job,number FROM service_numbers WHERE gid=? AND uid=?", (str(i.guild.id), str(i.user.id))).fetchone()
+    if existing:
+        return await i.response.send_message(f"Du hast bereits **{existing[1]}** ({existing[0]}). Wende dich an die Verwaltung, wenn du den Beruf wechseln musst.", ephemeral=True)
+    prefixes = {"Polizei":"POL", "Feuerwehr":"FW", "Rettungsdienst":"RD", "Verwaltung":"V"}
+    prefix = prefixes[beruf.value]
+    rows = db.execute("SELECT number FROM service_numbers WHERE gid=? AND job=?", (str(i.guild.id), beruf.value)).fetchall()
+    highest = 0
+    for row in rows:
+        try: highest = max(highest, int(row[0].split("-")[-1]))
+        except (ValueError, IndexError): pass
+    number = f"{prefix}-{highest+1:04d}"
+    db.execute("INSERT INTO service_numbers VALUES(?,?,?,?,?)", (str(i.guild.id), str(i.user.id), beruf.value, number, datetime.now(timezone.utc).isoformat()))
+    db.commit()
+    await i.response.send_message(f"Deine RP-Dienstnummer: **{number}**\\nBeruf: **{beruf.value}**", ephemeral=True)
+    await send_security_log(i.guild, f"🪪 **Dienstnummer vergeben**\\nMitglied: {i.user.mention}\\nBeruf: {beruf.value}\\nNummer: **{number}**")
+
 if __name__=="__main__":
  threading.Thread(target=lambda:bot.run(TOKEN),daemon=True).start()
  serve(web,host="0.0.0.0",port=int(os.getenv("PORT","10000")))
