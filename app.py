@@ -38,7 +38,7 @@ class Ticket(discord.ui.View):
 async def on_ready():
  global loop; loop=asyncio.get_running_loop(); bot.add_view(Ticket())
  if not getattr(bot,"synced",False): await bot.tree.sync(); bot.synced=True
- print("Bot online",bot.user)
+ print("Bot online",bot.user)\n if not status_update.is_running():status_update.start()
  if not status_update.is_running(): status_update.start()
 @bot.event
 async def on_member_join(m):
@@ -49,7 +49,7 @@ async def verify(i:discord.Interaction,username:str):
  await i.response.defer(ephemeral=True); p=await roblox(username)
  if not p:return await i.followup.send("Roblox-Nutzer nicht gefunden.",ephemeral=True)
  code="RLP-"+secrets.token_hex(4).upper(); db.execute("INSERT OR REPLACE INTO verify VALUES(?,?,?,?)",(str(i.user.id),str(p["id"]),p["name"],code));db.commit()
- await i.followup.send(f"Fuege {code} in deine oeffentliche Roblox-Profilbeschreibung ein: https://www.roblox.com/users/{p["id"]}/profile. Danach /verifycheck nutzen. Niemals Passwort oder Cookie teilen.",ephemeral=True)
+ profile_id=p["id"]; await i.followup.send("Fuege "+code+" in deine oeffentliche Roblox-Profilbeschreibung ein: https://www.roblox.com/users/"+str(profile_id)+"/profile. Danach /verifycheck nutzen. Niemals Passwort oder Cookie teilen.",ephemeral=True)
 @bot.tree.command(name="verifycheck",description="Roblox-Code pruefen")
 async def verifycheck(i:discord.Interaction):
  row=db.execute("SELECT rid,name,code FROM verify WHERE uid=?",(str(i.user.id),)).fetchone()
