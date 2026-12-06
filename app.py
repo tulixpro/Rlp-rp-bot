@@ -48,7 +48,7 @@ async def verify(i:discord.Interaction,username:str):
  await i.response.defer(ephemeral=True); p=await roblox(username)
  if not p:return await i.followup.send("Roblox-Nutzer nicht gefunden.",ephemeral=True)
  code="RLP-"+secrets.token_hex(4).upper(); db.execute("INSERT OR REPLACE INTO verify VALUES(?,?,?,?)",(str(i.user.id),str(p["id"]),p["name"],code));db.commit()
- await i.followup.send(f"Fuege {code} in deine oeffentliche Roblox-Profilbeschreibung ein: https://www.roblox.com/users/{p[chr(105)+chr(100)]}/profile. Danach /verifycheck nutzen. Niemals Passwort oder Cookie teilen.",ephemeral=True)
+ await i.followup.send(f"Fuege {code} in deine oeffentliche Roblox-Profilbeschreibung ein: https://www.roblox.com/users/{p["id"]}/profile. Danach /verifycheck nutzen. Niemals Passwort oder Cookie teilen.",ephemeral=True)
 @bot.tree.command(name="verifycheck",description="Roblox-Code pruefen")
 async def verifycheck(i:discord.Interaction):
  row=db.execute("SELECT rid,name,code FROM verify WHERE uid=?",(str(i.user.id),)).fetchone()
@@ -65,7 +65,7 @@ async def ticketpanel(i:discord.Interaction):
  await i.channel.send("RLP RP Support – klicke zum Erstellen eines Tickets.",view=Ticket());await i.response.send_message("Panel gesendet.",ephemeral=True)
 @bot.tree.command(name="ask",description="KI-Support fragen")
 async def ask(i:discord.Interaction,frage:str):
- await i.response.defer(ephemeral=True);await i.followup.send(await answer(fr age),ephemeral=True)
+ await i.response.defer(ephemeral=True);await i.followup.send(await answer(frage),ephemeral=True)
 @bot.tree.command(name="serverstatus",description="Roblox-Spielstatus anzeigen")
 async def serverstatus(i:discord.Interaction):
  if not PLACE:return await i.response.send_message("ROBLOX_PLACE_ID fehlt in Render.",ephemeral=True)
