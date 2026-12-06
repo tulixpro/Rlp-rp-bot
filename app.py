@@ -120,13 +120,38 @@ async def serverstatus(i:discord.Interaction):
  state,players=await game_info()
  await i.response.send_message("Roblox-Spiel: **"+state+"** | Spieler: **"+str(players)+"**",ephemeral=True)
 web=Flask(__name__);web.secret_key=SECRET;web.config["SESSION_COOKIE_HTTPONLY"]=True;web.config["SESSION_COOKIE_SECURE"]=True
-PAGE="""<h1>RLP RP Admin Dashboard</h1><p>Privater Adminbereich</p><form method=post action=/save><input name=csrf value={{csrf}} type=hidden>{% for k in keys %}<p>{{k}} <input name={{k}} value={{values[k]}}></p>{% endfor %}<p>Willkommensnachricht</p><textarea name=welcome_text>{{values.welcome_text}}</textarea><button>Speichern</button></form><form method=post action=/announce><input name=csrf value={{csrf}} type=hidden><textarea name=text placeholder=Ankuendigung></textarea><button>Ankuendigung senden</button></form><a href=/logout>Abmelden</a>"""
+PAGE="""<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RLP RP | Admin</title>
+<style>
+:root{color-scheme:dark;--bg:#090d18;--panel:#111a2b;--panel2:#172238;--line:#263550;--muted:#9aabc5;--text:#edf3ff;--accent:#6d8cff;--accent2:#35d5c2}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 15% 0%,#1b2b50 0,transparent 42%),var(--bg);color:var(--text);font:15px/1.5 Inter,system-ui,Segoe UI,sans-serif}
+.wrap{max-width:1050px;margin:0 auto;padding:32px 20px 60px}.top{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:26px}
+.brand{display:flex;align-items:center;gap:14px}.logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,var(--accent),#8d5cff);display:grid;place-items:center;font-weight:900;font-size:19px;box-shadow:0 8px 30px #526eff40}
+h1{font-size:25px;margin:0;letter-spacing:-.5px}.sub{color:var(--muted);margin:3px 0 0}.pill{border:1px solid #285c5c;background:#123333;color:#7ce6d7;border-radius:999px;padding:7px 12px;font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.card{background:linear-gradient(160deg,#152139,#101827);border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 14px 40px #0003}.wide{grid-column:1/-1}.card h2{font-size:16px;margin:0 0 5px}.hint{color:var(--muted);font-size:13px;margin:0 0 17px}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.field label{display:block;color:#bdcbe0;font-size:12px;margin:0 0 6px}
+input,textarea{width:100%;border:1px solid #30415f;background:#0b1322;color:var(--text);border-radius:10px;padding:11px 12px;font:inherit;outline:none}
+input:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px #6d8cff22}textarea{min-height:100px;resize:vertical}
+.actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:18px}button{border:0;border-radius:10px;background:linear-gradient(135deg,var(--accent),#755cff);color:white;padding:11px 17px;font-weight:700;font-size:14px;cursor:pointer}
+a{color:#b6c5ff;text-decoration:none}.logout{border:1px solid var(--line);padding:8px 12px;border-radius:10px;color:#c5d2e8}.note{font-size:12px;color:var(--muted)}
+@media(max-width:680px){.grid,.fields{grid-template-columns:1fr}.wide{grid-column:auto}.top{align-items:flex-start}.pill{display:none}.wrap{padding:22px 14px 40px}}
+</style></head><body><main class="wrap">
+<header class="top"><div class="brand"><div class="logo">R</div><div><h1>RLP RP Control Center</h1><p class="sub">Server-Verwaltung · Einstellungen</p></div></div><span class="pill">● PRIVATER ADMINBEREICH</span></header>
+<form method="post" action="/save"><input name="csrf" value="{{csrf}}" type="hidden">
+<div class="grid"><section class="card wide"><h2>Discord-Kanäle & Rollen</h2><p class="hint">Trage die numerischen IDs aus dem Discord-Entwicklermodus ein.</p><div class="fields">
+{% for k in keys %}<div class="field"><label>{{k.replace('_',' ')|title}}</label><input name="{{k}}" value="{{values[k]}}" placeholder="Discord-ID"></div>{% endfor %}
+</div></section>
+<section class="card wide"><h2>Willkommensnachricht</h2><p class="hint">Platzhalter: {user} für die Erwähnung und {server} für den Servernamen.</p><textarea name="welcome_text">{{values.welcome_text}}</textarea></section>
+<section class="card wide"><h2>Änderungen speichern</h2><p class="hint">Die Einstellungen werden direkt in der Bot-Datenbank gespeichert.</p><div class="actions"><button type="submit">Einstellungen speichern</button><a class="logout" href="/logout">Abmelden</a></div></section>
+</div></form>
+<section class="card" style="margin-top:18px"><h2>📣 Ankündigung veröffentlichen</h2><p class="hint">Die Nachricht wird im oben eingestellten Ankündigungskanal gepostet.</p><form method="post" action="/announce"><input name="csrf" value="{{csrf}}" type="hidden"><textarea name="text" maxlength="1800" placeholder="Deine Ankündigung …"></textarea><div class="actions"><button type="submit">Ankündigung senden</button></div></form></section>
+<p class="note" style="margin-top:20px">RLP RP Bot · Zugangsdaten niemals weitergeben.</p></main></body></html>"""
 @web.get("/health")
 def health():return {"ok":True}
 @web.route("/",methods=["GET","POST"])
 def login():
  if request.method=="POST" and request.form.get("user")==ADMIN and secrets.compare_digest(request.form.get("password",""),PASSWORD):session["admin"]=True;session["csrf"]=secrets.token_hex(16);return redirect("/dashboard")
- return "<h1>RLP RP Admin Login</h1><form method=post><input name=user placeholder=Benutzer><input name=password type=password placeholder=Passwort><button>Login</button></form>"
+ return """<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RLP RP Login</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 20% 0%,#1b2b50,transparent 45%),#090d18;color:#edf3ff;font:15px system-ui}.box{width:min(390px,calc(100% - 32px));padding:30px;background:#111a2b;border:1px solid #263550;border-radius:18px;box-shadow:0 20px 60px #0006}h1{margin:0 0 6px;font-size:23px}.muted{color:#9aabc5;margin:0 0 22px}input{width:100%;box-sizing:border-box;margin:7px 0;padding:12px;border:1px solid #30415f;border-radius:10px;background:#0b1322;color:white;font:inherit}button{width:100%;margin-top:12px;padding:12px;border:0;border-radius:10px;background:linear-gradient(135deg,#6d8cff,#755cff);color:white;font-weight:700;font-size:14px}</style></head><body><form class="box" method="post"><h1>RLP RP Control Center</h1><p class="muted">Melde dich im privaten Adminbereich an.</p><input name="user" autocomplete="username" placeholder="Benutzername" required><input name="password" type="password" autocomplete="current-password" placeholder="Passwort" required><button>Einloggen</button></form></body></html>"""
 @web.get("/dashboard")
 def dashboard():
  if not session.get("admin"):return redirect("/")
