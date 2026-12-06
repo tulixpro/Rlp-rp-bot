@@ -266,9 +266,6 @@ async def dienstnummer(i: discord.Interaction, beruf: app_commands.Choice[str]):
     await i.response.send_message(f"Deine RP-Dienstnummer: **{number}**\\nBeruf: **{beruf.value}**", ephemeral=True)
     await send_security_log(i.guild, f"🪪 **Dienstnummer vergeben**\\nMitglied: {i.user.mention}\\nBeruf: {beruf.value}\\nNummer: **{number}**")
 
-if __name__=="__main__":
- threading.Thread(target=lambda:bot.run(TOKEN),daemon=True).start()
- serve(web,host="0.0.0.0",port=int(os.getenv("PORT","10000")))
 
 # Bewerbungs-Tickets und zusätzliche Moderationsbefehle
 class ApplicationModal(discord.ui.Modal, title="RLP RP – Bewerbung"):
