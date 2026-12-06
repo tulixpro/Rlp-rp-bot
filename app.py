@@ -38,7 +38,7 @@ class Ticket(discord.ui.View):
 async def on_ready():
  global loop; loop=asyncio.get_running_loop(); bot.add_view(Ticket())
  if not getattr(bot,"synced",False): await bot.tree.sync(); bot.synced=True
- print("Bot online",bot.user)\n if not status_update.is_running():status_update.start()
+ print("Bot online",bot.user)
  if not status_update.is_running(): status_update.start()
 @bot.event
 async def on_member_join(m):
@@ -94,7 +94,9 @@ def save():
 def announce():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
  cid=int(cfg("announcement_channel") or 0);msg=request.form.get("text","")[:1800]
- if loop and cid:\n  ch=bot.get_channel(cid)\n  if ch:asyncio.run_coroutine_threadsafe(ch.send(msg),loop)
+ if loop and cid:
+  ch=bot.get_channel(cid)
+  if ch:asyncio.run_coroutine_threadsafe(ch.send(msg),loop)
  return redirect("/dashboard")
 @web.get("/logout")
 def logout():session.clear();return redirect("/")
