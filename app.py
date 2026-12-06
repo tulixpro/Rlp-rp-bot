@@ -40,6 +40,27 @@ async def on_ready():
  if not getattr(bot,"synced",False): await bot.tree.sync(); bot.synced=True
  print("Bot online",bot.user)
  if not status_update.is_running(): status_update.start()
+@tasks.loop(minutes=2)
+async def status_update():
+ ch=bot.get_channel(int(cfg("status_channel") or 0)) if cfg("status_channel") else None
+ if isinstance(ch,discord.VoiceChannel) and PLACE:
+  try:
+   async with aiohttp.ClientSession() as session:
+    async with session.get("https://games.roblox.com/v1/games?universeIds="+PLACE) as response:data=await response.json()
+   game=data.get("data",[{}])[0]; name="🎮 Roblox: Online | "+str(game.get("playing",0))+" Spieler" if game else "🎮 Roblox: Unbekannt"
+   if ch.name!=name[:95]:await ch.edit(name=name[:95])
+  except Exception as error:print("Statusfehler",error)
+@bot.event
+async def on_message(m):
+ if m.author.bot:return
+ if cfg("counting_channel") and m.channel.id==int(cfg("counting_channel")) and m.content.strip().isdigit():
+  number=int(m.content.strip()); row=db.execute("SELECT n,last,best FROM counts WHERE gid=?",(str(m.guild.id),)).fetchone()
+  current,last,best=(row[0],row[1],row[2]) if row else (0,"",0)
+  if str(m.author.id)==str(last) or number!=current+1:await m.add_reaction("❌");return
+  current+=1;best=max(best,current);db.execute("INSERT OR REPLACE INTO counts VALUES(?,?,?,?)",(str(m.guild.id),current,str(m.author.id),best));db.commit();await m.add_reaction("✅");return
+ if AI_KEY and cfg("ai_channel") and m.channel.id==int(cfg("ai_channel")):
+  async with m.channel.typing():reply=await answer(m.content)
+  await m.reply(reply,mention_author=False)
 @bot.event
 async def on_member_join(m):
  ch=m.guild.get_channel(int(cfg("welcome_channel") or 0)) if cfg("welcome_channel") else None
