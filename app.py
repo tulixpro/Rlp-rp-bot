@@ -817,6 +817,126 @@ async def robloxstatus(interaction: discord.Interaction):
         await interaction.followup.send("Roblox-Status gerade nicht abrufbar.",ephemeral=True)
 
 
+
+
+# Erweiterte Moderation, Teamruf und Community-Commands
+db.execute("CREATE TABLE IF NOT EXISTS warnings(id INTEGER PRIMARY KEY AUTOINCREMENT, gid TEXT NOT NULL, uid TEXT NOT NULL, moderator TEXT NOT NULL, reason TEXT NOT NULL, created_at TEXT NOT NULL)")
+db.commit()
+
+@bot.tree.command(name="warn", description="Verwarnt ein Mitglied und informiert es privat")
+@app_commands.describe(mitglied="Mitglied, das verwarnt wird", grund="Grund der Verwarnung")
+@app_commands.checks.has_permissions(moderate_members=True)
+async def warn_member(interaction: discord.Interaction, mitglied: discord.Member, grund: str):
+    if mitglied.bot or mitglied.id == interaction.user.id:
+        return await interaction.response.send_message("Bots oder dich selbst kannst du nicht verwarnen.", ephemeral=True)
+    if mitglied.id == interaction.guild.owner_id or (interaction.user.id != interaction.guild.owner_id and mitglied.top_role >= interaction.user.top_role):
+        return await interaction.response.send_message("Du kannst dieses Mitglied wegen der Rollen-Hierarchie nicht verwarnen.", ephemeral=True)
+    if not grund.strip() or len(grund) > 700:
+        return await interaction.response.send_message("Bitte gib einen Grund mit maximal 700 Zeichen an.", ephemeral=True)
+    created = datetime.now(timezone.utc).isoformat()
+    cur = db.execute("INSERT INTO warnings(gid,uid,moderator,reason,created_at) VALUES(?,?,?,?,?)",
+                     (str(interaction.guild.id), str(mitglied.id), str(interaction.user.id), grund.strip(), created))
+    warn_id = cur.lastrowid
+    db.commit()
+    total = db.execute("SELECT COUNT(*) FROM warnings WHERE gid=? AND uid=?",
+                       (str(interaction.guild.id), str(mitglied.id))).fetchone()[0]
+    dm_sent = True
+    try:
+        await mitglied.send(
+            f"⚠️ Du hast auf **{interaction.guild.name}** eine Verwarnung erhalten.\n"
+            f"**Grund:** {grund.strip()}\n**Moderator:** {interaction.user}\n"
+            f"**Verwarnungs-ID:** #{warn_id}\n**Verwarnungen insgesamt:** {total}\n"
+            "Wenn du Fragen hast, wende dich bitte respektvoll an das Serverteam."
+        )
+    except (discord.Forbidden, discord.HTTPException):
+        dm_sent = False
+    await interaction.response.send_message(
+        f"{mitglied.mention} wurde verwarnt. Verwarnungs-ID: **#{warn_id}**. "
+        + ("Die private Nachricht wurde zugestellt." if dm_sent else "Die DM konnte nicht zugestellt werden (Privatsphäre-Einstellungen)."),
+        ephemeral=True
+    )
+    await send_security_log(interaction.guild,
+        f"⚠️ **Verwarnung #{warn_id}**\nMitglied: {mitglied.mention} ({mitglied.id})\n"
+        f"Moderator: {interaction.user.mention}\nGrund: {grund.strip()[:500]}\nGesamt: {total}")
+
+@bot.tree.command(name="warns", description="Zeigt die Verwarnungen eines Mitglieds")
+@app_commands.describe(mitglied="Mitglied; ohne Angabe werden deine Verwarnungen angezeigt")
+async def warns(interaction: discord.Interaction, mitglied: discord.Member = None):
+    target = mitglied or interaction.user
+    if target.id != interaction.user.id and not interaction.user.guild_permissions.moderate_members:
+        return await interaction.response.send_message("Du darfst nur deine eigenen Verwarnungen ansehen.", ephemeral=True)
+    rows = db.execute("SELECT id,moderator,reason,created_at FROM warnings WHERE gid=? AND uid=? ORDER BY id DESC LIMIT 15",
+                      (str(interaction.guild.id), str(target.id))).fetchall()
+    if not rows:
+        return await interaction.response.send_message(f"Für {target.mention} sind keine Verwarnungen gespeichert.", ephemeral=True)
+    embed = discord.Embed(title=f"Verwarnungen · {target}", color=discord.Color.orange())
+    for wid, moderator, reason, created in rows:
+        stamp = int(datetime.fromisoformat(created).timestamp())
+        embed.add_field(name=f"#{wid} · <t:{stamp}:d>", value=f"Grund: {reason[:500]}\nModerator-ID: {moderator}", inline=False)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+@bot.tree.command(name="unwarn", description="Entfernt eine Verwarnung anhand ihrer ID")
+@app_commands.describe(warn_id="ID aus /warns")
+@app_commands.checks.has_permissions(moderate_members=True)
+async def unwarn(interaction: discord.Interaction, warn_id: app_commands.Range[int, 1, 2147483647]):
+    row = db.execute("SELECT uid,reason FROM warnings WHERE id=? AND gid=?",
+                     (warn_id, str(interaction.guild.id))).fetchone()
+    if not row:
+        return await interaction.response.send_message("Diese Verwarnung wurde nicht gefunden.", ephemeral=True)
+    db.execute("DELETE FROM warnings WHERE id=? AND gid=?", (warn_id, str(interaction.guild.id)))
+    db.commit()
+    await interaction.response.send_message(f"Verwarnung **#{warn_id}** wurde entfernt.", ephemeral=True)
+    await send_security_log(interaction.guild, f"🧹 **Verwarnung #{warn_id} entfernt**\nMitglied-ID: {row[0]}\nGrund war: {row[1][:400]}\nDurch: {interaction.user.mention}")
+
+@bot.tree.command(name="callteam", description="Benachrichtigt das Support-Team")
+@app_commands.describe grund="Wobei brauchst du Hilfe?")
+async def callteam(interaction: discord.Interaction, grund: str):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
+    role = interaction.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
+    if not role:
+        return await interaction.response.send_message("Das Support-Team ist noch nicht im Dashboard eingerichtet.", ephemeral=True)
+    if not grund.strip() or len(grund) > 500:
+        return await interaction.response.send_message("Bitte gib einen Grund mit maximal 500 Zeichen an.", ephemeral=True)
+    await interaction.channel.send(
+        f"{role.mention} – Hilfeanfrage von {interaction.user.mention}\n**Grund:** {grund.strip()}",
+        allowed_mentions=discord.AllowedMentions(roles=True, users=False, everyone=False)
+    )
+    await interaction.response.send_message("Das Support-Team wurde benachrichtigt.", ephemeral=True)
+
+@bot.tree.command(name="ankuendigung", description="Sendet eine Ankündigung in den konfigurierten Kanal")
+@app_commands.describe(nachricht="Text der Ankündigung")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def ankuendigung(interaction: discord.Interaction, nachricht: str):
+    if not nachricht.strip() or len(nachricht) > 1800:
+        return await interaction.response.send_message("Die Nachricht muss 1 bis 1800 Zeichen lang sein.", ephemeral=True)
+    cid = cfg("announcement_channel")
+    channel = interaction.guild.get_channel(int(cid)) if cid and cid.isdigit() else None
+    if not isinstance(channel, discord.TextChannel):
+        return await interaction.response.send_message("Bitte zuerst im Dashboard einen Ankündigungskanal einstellen.", ephemeral=True)
+    embed = discord.Embed(title="📢 Ankündigung", description=nachricht.strip(), color=discord.Color.blurple(), timestamp=datetime.now(timezone.utc))
+    embed.set_footer(text=f"Veröffentlicht von {interaction.user}")
+    await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+    await interaction.response.send_message(f"Ankündigung wurde in {channel.mention} veröffentlicht.", ephemeral=True)
+
+@bot.tree.command(name="umfrage", description="Erstellt eine einfache Ja/Nein-Umfrage")
+@app_commands.describe(frage="Deine Umfragefrage")
+async def umfrage(interaction: discord.Interaction, frage: str):
+    if not frage.strip() or len(frage) > 700:
+        return await interaction.response.send_message("Die Frage muss 1 bis 700 Zeichen lang sein.", ephemeral=True)
+    embed = discord.Embed(title="📊 Umfrage", description=frage.strip(), color=discord.Color.blurple())
+    embed.set_footer(text=f"Erstellt von {interaction.user}")
+    await interaction.response.send_message(embed=embed)
+    message = await interaction.original_response()
+    await message.add_reaction("👍")
+    await message.add_reaction("👎")
+
+@bot.tree.command(name="wuerfel", description="Würfelt eine Zahl zwischen 1 und 6")
+async def wuerfel(interaction: discord.Interaction):
+    result = secrets.randbelow(6) + 1
+    await interaction.response.send_message(f"🎲 {interaction.user.mention} würfelt eine **{result}**!")
+
+
 # Start erst nach Definition aller Discord-Views und Commands
 threading.Thread(target=lambda: bot.run(TOKEN), daemon=True).start()
 serve(web, host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
