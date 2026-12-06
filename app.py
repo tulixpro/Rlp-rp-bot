@@ -1,13 +1,13 @@
 import os, threading, asyncio, sqlite3, secrets, re
 from datetime import datetime, timezone
 import discord, aiohttp
-from discord.ext import commands
+from discord.ext import commands, tasks
 from discord import app_commands
 from flask import Flask, request, session, redirect, render_template_string
 TOKEN=os.environ["DISCORD_TOKEN"]
 ADMIN=os.environ["ADMIN_USERNAME"]; PASSWORD=os.environ["ADMIN_PASSWORD"]; SECRET=os.environ["FLASK_SECRET_KEY"]
 AI_KEY=os.getenv("OPENAI_API_KEY",""); PLACE=os.getenv("ROBLOX_PLACE_ID","")
-db=sqlite3.connect("bot.db",check_same_thread=False); db.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)"); db.execute("CREATE TABLE IF NOT EXISTS verify(uid TEXT PRIMARY KEY,rid TEXT,name TEXT,code TEXT)"); db.commit()
+db=sqlite3.connect("bot.db",check_same_thread=False); db.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)"); db.execute("CREATE TABLE IF NOT EXISTS verify(uid TEXT PRIMARY KEY,rid TEXT,name TEXT,code TEXT)"); db.execute("CREATE TABLE IF NOT EXISTS counts(gid TEXT PRIMARY KEY,n INTEGER,last TEXT,best INTEGER)"); db.commit()
 def cfg(k):
  r=db.execute("SELECT v FROM settings WHERE k=?",(k,)).fetchone(); return r[0] if r else ""
 def put(k,v): db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",(k,v)); db.commit()
@@ -39,6 +39,7 @@ async def on_ready():
  global loop; loop=asyncio.get_running_loop(); bot.add_view(Ticket())
  if not getattr(bot,"synced",False): await bot.tree.sync(); bot.synced=True
  print("Bot online",bot.user)
+ if not status_update.is_running(): status_update.start()
 @bot.event
 async def on_member_join(m):
  ch=m.guild.get_channel(int(cfg("welcome_channel") or 0)) if cfg("welcome_channel") else None
@@ -83,17 +84,17 @@ def login():
 @web.get("/dashboard")
 def dashboard():
  if not session.get("admin"):return redirect("/")
- keys=["verified_role","welcome_channel"];return render_template_string(PAGE,keys=keys,values={k:cfg(k) for k in keys},csrf=session["csrf"])
+ keys=["verified_role","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel"];return render_template_string(PAGE,keys=keys,values={k:cfg(k) for k in keys},csrf=session["csrf"])
 @web.post("/save")
 def save():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
- for k in ["verified_role","welcome_channel"]:put(k,request.form.get(k,""))
+ for k in ["verified_role","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel"]:put(k,request.form.get(k,""))
  return redirect("/dashboard")
 @web.post("/announce")
 def announce():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
  cid=int(cfg("announcement_channel") or 0);msg=request.form.get("text","")[:1800]
- if loop and cid:asyncio.run_coroutine_threadsafe(bot.get_channel(cid).send(msg),loop)
+ if loop and cid:\n  ch=bot.get_channel(cid)\n  if ch:asyncio.run_coroutine_threadsafe(ch.send(msg),loop)
  return redirect("/dashboard")
 @web.get("/logout")
 def logout():session.clear();return redirect("/")
