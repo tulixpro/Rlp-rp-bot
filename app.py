@@ -19,6 +19,18 @@ async def roblox(name):
   if not data.get("data"): return None
   uid=data["data"][0]["id"]
   async with s.get(f"https://users.roblox.com/v1/users/{uid}") as r: return await r.json()
+async def game_info():
+ if not PLACE:return "Nicht konfiguriert",0
+ async with aiohttp.ClientSession() as session:
+  async with session.get("https://apis.roblox.com/universes/v1/places/"+PLACE+"/universe") as response:
+   if response.status!=200:return "Unbekannt",0
+   universe=(await response.json()).get("universeId")
+  if not universe:return "Unbekannt",0
+  async with session.get("https://games.roblox.com/v1/games?universeIds="+str(universe)) as response:
+   if response.status!=200:return "Unbekannt",0
+   data=await response.json()
+  game=data.get("data",[{}])[0]
+  return ("Online",int(game.get("playing",0))) if game else ("Unbekannt",0)
 async def answer(q):
  if not AI_KEY:return "KI-Support ist noch nicht eingerichtet. Bitte erstelle ein Ticket."
  headers={"Authorization":"Bearer "+AI_KEY,"Content-Type":"application/json"}
@@ -90,10 +102,8 @@ async def ask(i:discord.Interaction,frage:str):
  await i.response.defer(ephemeral=True);await i.followup.send(await answer(frage),ephemeral=True)
 @bot.tree.command(name="serverstatus",description="Roblox-Spielstatus anzeigen")
 async def serverstatus(i:discord.Interaction):
- if not PLACE:return await i.response.send_message("ROBLOX_PLACE_ID fehlt in Render.",ephemeral=True)
- async with aiohttp.ClientSession() as s:
-  async with s.get("https://games.roblox.com/v1/games?universeIds="+PLACE) as r:data=await r.json()
- g=data.get("data",[{}])[0];await i.response.send_message("Roblox API: "+("Online" if g else "Unbekannt")+" | Spieler: "+str(g.get("playing",0)),ephemeral=True)
+ state,players=await game_info()
+ await i.response.send_message("Roblox-Spiel: **"+state+"** | Spieler: **"+str(players)+"**",ephemeral=True)
 web=Flask(__name__);web.secret_key=SECRET;web.config["SESSION_COOKIE_HTTPONLY"]=True;web.config["SESSION_COOKIE_SECURE"]=True
 PAGE="""<h1>RLP RP Admin Dashboard</h1><p>Privater Adminbereich</p><form method=post action=/save><input name=csrf value={{csrf}} type=hidden>{% for k in keys %}<p>{{k}} <input name={{k}} value={{values[k]}}></p>{% endfor %}<p>Willkommenskanal-ID und Verifizierungsrollen-ID als Discord-IDs eintragen.</p><button>Speichern</button></form><form method=post action=/announce><input name=csrf value={{csrf}} type=hidden><textarea name=text placeholder=Ankuendigung></textarea><button>Senden</button></form><a href=/logout>Abmelden</a>"""
 @web.get("/health")
