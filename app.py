@@ -584,3 +584,8 @@ async def rp_hilfe(interaction: discord.Interaction):
     embed.add_field(name="🛠 Server",value="`/serverauftrag` – bestätigungspflichtige Serveraufträge",inline=False)
     embed.set_footer(text="RP-Befehle sind nur für fiktive Spielsituationen gedacht.")
     await interaction.response.send_message(embed=embed,ephemeral=True)
+
+
+# Start erst nach Definition aller Discord-Views und Commands
+threading.Thread(target=lambda: bot.run(TOKEN), daemon=True).start()
+serve(web, host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
