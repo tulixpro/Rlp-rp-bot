@@ -197,6 +197,7 @@ db.execute("CREATE TABLE IF NOT EXISTS service_numbers(gid TEXT, uid TEXT, job T
 db.execute("CREATE TABLE IF NOT EXISTS duty_sessions(gid TEXT, uid TEXT, job TEXT, started_at TEXT, PRIMARY KEY(gid,uid))")
 db.execute("CREATE TABLE IF NOT EXISTS rp_characters(gid TEXT, uid TEXT, rp_name TEXT, department TEXT, rank TEXT, bio TEXT, updated_at TEXT, PRIMARY KEY(gid,uid))")
 db.execute("CREATE TABLE IF NOT EXISTS rp_incidents(gid TEXT, incident_id TEXT, title TEXT, location TEXT, units TEXT, details TEXT, status TEXT, created_by TEXT, created_at TEXT, closed_at TEXT, PRIMARY KEY(gid,incident_id))")
+db.execute("CREATE TABLE IF NOT EXISTS admin_call_cooldowns(gid TEXT, uid TEXT, called_at TEXT, PRIMARY KEY(gid,uid))")
 db.commit()
 
 async def send_security_log(guild, text):
@@ -717,6 +718,103 @@ async def rp_profil(interaction: discord.Interaction, mitglied: discord.Member =
     embed.add_field(name="Rang",value=row[2],inline=True)
     embed.set_footer(text="Fiktive Roleplay-Angaben · zuletzt aktualisiert "+datetime.fromisoformat(row[4]).strftime("%d.%m.%Y"))
     await interaction.response.send_message(embed=embed)
+
+
+
+
+# Admin-Ruf: privater Hilfe-Kanal mit Spam-Schutz
+@bot.tree.command(name="adminrufen", description="Ruft das Admin-Team in einem privaten Hilfe-Kanal")
+@app_commands.describe grund="Warum brauchst du das Admin-Team?")
+async def adminrufen(interaction: discord.Interaction, grund: str):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.",ephemeral=True)
+    if not grund.strip() or len(grund)>700:
+        return await interaction.response.send_message("Bitte gib einen Grund mit maximal 700 Zeichen an.",ephemeral=True)
+    support=interaction.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
+    if not support:
+        return await interaction.response.send_message("Das Admin-/Support-Team ist noch nicht eingerichtet. Bitte informiere die Serverleitung.",ephemeral=True)
+    gid,uid=str(interaction.guild.id),str(interaction.user.id)
+    previous=db.execute("SELECT called_at FROM admin_call_cooldowns WHERE gid=? AND uid=?",(gid,uid)).fetchone()
+    if previous:
+        elapsed=(datetime.now(timezone.utc)-datetime.fromisoformat(previous[0])).total_seconds()
+        if elapsed<600:
+            remaining=int(600-elapsed)
+            return await interaction.response.send_message(f"Du kannst das Team in {remaining//60} Min. {remaining%60} Sek. erneut rufen.",ephemeral=True)
+    existing=next((c for c in interaction.guild.text_channels if c.topic=="admin-owner:"+uid),None)
+    if existing:
+        return await interaction.response.send_message(f"Du hast bereits einen offenen Admin-Kanal: {existing.mention}",ephemeral=True)
+    category=interaction.guild.get_channel(int(cfg("ticket_category") or 0)) if cfg("ticket_category") else None
+    bot_member=interaction.guild.me
+    overwrites={
+        interaction.guild.default_role:discord.PermissionOverwrite(view_channel=False),
+        interaction.user:discord.PermissionOverwrite(view_channel=True,send_messages=True,read_message_history=True),
+        support:discord.PermissionOverwrite(view_channel=True,send_messages=True,read_message_history=True),
+        bot_member:discord.PermissionOverwrite(view_channel=True,send_messages=True,read_message_history=True,manage_channels=True)
+    }
+    safe_name=re.sub(r"[^a-z0-9-]","",interaction.user.name.lower().replace(" ","-"))[:16] or "mitglied"
+    try:
+        channel=await interaction.guild.create_text_channel("admin-"+safe_name,category=category if isinstance(category,discord.CategoryChannel) else None,overwrites=overwrites,topic="admin-owner:"+uid)
+        db.execute("INSERT OR REPLACE INTO admin_call_cooldowns VALUES(?,?,?)",(gid,uid,datetime.now(timezone.utc).isoformat()));db.commit()
+        embed=discord.Embed(title="🛎️ Admin wurde gerufen",description=grund.strip(),color=discord.Color.orange(),timestamp=datetime.now(timezone.utc))
+        embed.add_field(name="Mitglied",value=interaction.user.mention,inline=True)
+        embed.set_footer(text="RLP RP • Admin-Support")
+        await channel.send(content=support.mention,embed=embed,view=TicketClose(),allowed_mentions=discord.AllowedMentions(roles=True,users=False,everyone=False))
+        await interaction.response.send_message(f"Das Admin-Team wurde benachrichtigt: {channel.mention}",ephemeral=True)
+    except discord.Forbidden:
+        await interaction.response.send_message("Mir fehlt die Berechtigung **Kanäle verwalten** oder **Nachrichten senden**.",ephemeral=True)
+
+@bot.tree.command(name="robloxprofil", description="Zeigt öffentliche Informationen zu einem Roblox-Profil")
+@app_commands.describe(username="Roblox-Benutzername")
+async def robloxprofil(interaction: discord.Interaction, username: str):
+    await interaction.response.defer(ephemeral=True)
+    try:
+        profile=await roblox(username)
+    except Exception as error:
+        print("Robloxprofil API Fehler:",repr(error))
+        return await interaction.followup.send("Roblox ist gerade nicht erreichbar. Bitte später erneut versuchen.",ephemeral=True)
+    if not profile:
+        return await interaction.followup.send("Roblox-Profil nicht gefunden.",ephemeral=True)
+    user_id=profile.get("id")
+    embed=discord.Embed(title="🎮 Roblox-Profil: "+profile.get("name",username),url=f"https://www.roblox.com/users/{user_id}/profile",color=discord.Color.blurple())
+    embed.add_field(name="Anzeigename",value=profile.get("displayName","Unbekannt"),inline=True)
+    embed.add_field(name="Roblox-ID",value=str(user_id),inline=True)
+    embed.add_field(name="Erstellt",value=profile.get("created","Unbekannt")[:10],inline=True)
+    embed.add_field(name="Beschreibung",value=(profile.get("description") or "Keine öffentliche Beschreibung")[:900],inline=False)
+    await interaction.followup.send(embed=embed,ephemeral=True)
+
+@bot.tree.command(name="robloxgruppe", description="Zeigt öffentliche Informationen zu einer Roblox-Gruppe")
+@app_commands.describe(gruppen_id="Numerische Roblox-Gruppen-ID")
+async def robloxgruppe(interaction: discord.Interaction, gruppen_id: str):
+    if not gruppen_id.isdigit() or len(gruppen_id)>15:
+        return await interaction.response.send_message("Bitte gib eine gültige numerische Gruppen-ID an.",ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(f"https://groups.roblox.com/v1/groups/{gruppen_id}") as response:
+                if response.status==404:
+                    return await interaction.followup.send("Roblox-Gruppe nicht gefunden.",ephemeral=True)
+                if response.status!=200:
+                    return await interaction.followup.send("Roblox-Gruppeninfos sind gerade nicht verfügbar.",ephemeral=True)
+                data=await response.json()
+    except Exception as error:
+        print("Robloxgruppe API Fehler:",repr(error))
+        return await interaction.followup.send("Roblox ist gerade nicht erreichbar. Bitte später erneut versuchen.",ephemeral=True)
+    embed=discord.Embed(title="👥 "+data.get("name","Roblox-Gruppe"),url=f"https://www.roblox.com/communities/{gruppen_id}",description=(data.get("description") or "Keine Beschreibung")[:900],color=discord.Color.blurple())
+    embed.add_field(name="Gruppen-ID",value=gruppen_id,inline=True)
+    embed.add_field(name="Mitglieder",value=str(data.get("memberCount","Unbekannt")),inline=True)
+    owner=data.get("owner") or {}
+    embed.add_field(name="Besitzer",value=owner.get("username","Unbekannt"),inline=True)
+    await interaction.followup.send(embed=embed,ephemeral=True)
+
+@bot.tree.command(name="robloxstatus", description="Zeigt den öffentlichen Roblox-Spielstatus und Spielerzahl")
+async def robloxstatus(interaction: discord.Interaction):
+    await interaction.response.defer(ephemeral=True)
+    try:
+        state,players=await game_info()
+        await interaction.followup.send(f"🎮 **Roblox-Spielstatus:** {state}\n👥 **Aktuelle Spieler:** {players}\n\nÖffentliche Roblox-Daten; private Serverprotokolle sind nicht enthalten.",ephemeral=True)
+    except Exception as error:
+        print("Robloxstatus Fehler:",repr(error))
+        await interaction.followup.send("Roblox-Status gerade nicht abrufbar.",ephemeral=True)
 
 
 # Start erst nach Definition aller Discord-Views und Commands
