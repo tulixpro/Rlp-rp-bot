@@ -49,7 +49,7 @@ class TicketClose(discord.ui.View):
  def __init__(self):super().__init__(timeout=None)
  @discord.ui.button(label="Ticket schliessen",style=discord.ButtonStyle.danger,custom_id="rlp:ticket_close")
  async def close(self,i,b):
-  owner=int(i.channel.topic.split(":")[1]) if i.channel.topic and i.channel.topic.startswith("owner:") else 0
+  owner=int(i.channel.topic.split(":")[1]) if i.channel.topic and (i.channel.topic.startswith("owner:") or i.channel.topic.startswith("admin-owner:") or i.channel.topic.startswith("application-owner:")) else 0
   support=i.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
   allowed=i.user.id==owner or i.user.guild_permissions.manage_channels or (support and support in i.user.roles)
   if not allowed:return await i.response.send_message("Keine Berechtigung.",ephemeral=True)
