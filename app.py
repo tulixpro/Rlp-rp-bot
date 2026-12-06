@@ -39,12 +39,22 @@ async def answer(q):
   async with s.post("https://api.openai.com/v1/chat/completions",headers=headers,json=body) as r:
    if r.status!=200:return "KI gerade nicht erreichbar."
    return (await r.json())["choices"][0]["message"]["content"][:1800]
+class TicketClose(discord.ui.View):
+ def __init__(self):super().__init__(timeout=None)
+ @discord.ui.button(label="Ticket schliessen",style=discord.ButtonStyle.danger,custom_id="rlp:ticket_close")
+ async def close(self,i,b):
+  owner=int(i.channel.topic.split(":")[1]) if i.channel.topic and i.channel.topic.startswith("owner:") else 0
+  support=i.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
+  allowed=i.user.id==owner or i.user.guild_permissions.manage_channels or (support and support in i.user.roles)
+  if not allowed:return await i.response.send_message("Keine Berechtigung.",ephemeral=True)
+  await i.response.send_message("Ticket wird geschlossen.")
+  await asyncio.sleep(2);await i.channel.delete()
 class Ticket(discord.ui.View):
  def __init__(self):super().__init__(timeout=None)
  @discord.ui.button(label="Ticket erstellen",style=discord.ButtonStyle.primary,custom_id="rlp:ticket")
  async def create(self,i,b):
   ch=await i.guild.create_text_channel("ticket-"+i.user.name.lower().replace(" ","-")[:20],overwrites={i.guild.default_role:discord.PermissionOverwrite(view_channel=False),i.user:discord.PermissionOverwrite(view_channel=True,send_messages=True),i.guild.me:discord.PermissionOverwrite(view_channel=True,send_messages=True)})
-  await ch.send(f"{i.user.mention} Beschreibe dein Anliegen. Das Team hilft dir bald.")
+  await ch.send(f"{i.user.mention} Beschreibe dein Anliegen. Das Team hilft dir bald.",view=TicketClose())
   await i.response.send_message("Ticket erstellt: "+ch.mention,ephemeral=True)
 @bot.event
 async def on_ready():
@@ -105,7 +115,7 @@ async def serverstatus(i:discord.Interaction):
  state,players=await game_info()
  await i.response.send_message("Roblox-Spiel: **"+state+"** | Spieler: **"+str(players)+"**",ephemeral=True)
 web=Flask(__name__);web.secret_key=SECRET;web.config["SESSION_COOKIE_HTTPONLY"]=True;web.config["SESSION_COOKIE_SECURE"]=True
-PAGE="""<h1>RLP RP Admin Dashboard</h1><p>Privater Adminbereich</p><form method=post action=/save><input name=csrf value={{csrf}} type=hidden>{% for k in keys %}<p>{{k}} <input name={{k}} value={{values[k]}}></p>{% endfor %}<p>Willkommenskanal-ID und Verifizierungsrollen-ID als Discord-IDs eintragen.</p><button>Speichern</button></form><form method=post action=/announce><input name=csrf value={{csrf}} type=hidden><textarea name=text placeholder=Ankuendigung></textarea><button>Senden</button></form><a href=/logout>Abmelden</a>"""
+PAGE="""<h1>RLP RP Admin Dashboard</h1><p>Privater Adminbereich</p><form method=post action=/save><input name=csrf value={{csrf}} type=hidden>{% for k in keys %}<p>{{k}} <input name={{k}} value={{values[k]}}></p>{% endfor %}<p>Willkommensnachricht</p><textarea name=welcome_text>{{values.welcome_text}}</textarea><button>Speichern</button></form><form method=post action=/announce><input name=csrf value={{csrf}} type=hidden><textarea name=text placeholder=Ankuendigung></textarea><button>Ankuendigung senden</button></form><a href=/logout>Abmelden</a>"""
 @web.get("/health")
 def health():return {"ok":True}
 @web.route("/",methods=["GET","POST"])
@@ -115,11 +125,12 @@ def login():
 @web.get("/dashboard")
 def dashboard():
  if not session.get("admin"):return redirect("/")
- keys=["verified_role","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel"];return render_template_string(PAGE,keys=keys,values={k:cfg(k) for k in keys},csrf=session["csrf"])
+ keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
 @web.post("/save")
 def save():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
- for k in ["verified_role","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel"]:put(k,request.form.get(k,""))
+ for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel"]:put(k,request.form.get(k,""))
+ put("welcome_text",request.form.get("welcome_text","")[:500])
  return redirect("/dashboard")
 @web.post("/announce")
 def announce():
