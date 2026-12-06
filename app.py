@@ -411,3 +411,109 @@ async def on_app_command_error(interaction: discord.Interaction, error: app_comm
     except discord.HTTPException:
         pass
 
+
+
+# Natuerlichsprachige, bestaetigungspflichtige Serverauftraege
+class ServerActionConfirm(discord.ui.View):
+    def __init__(self, requester_id, action, name="", category="", message=""):
+        super().__init__(timeout=90)
+        self.requester_id=requester_id
+        self.action=action
+        self.name=name
+        self.category=category
+        self.message=message
+
+    async def interaction_check(self, interaction):
+        if interaction.user.id != self.requester_id:
+            await interaction.response.send_message("Nur die Person, die den Auftrag erstellt hat, kann ihn bestaetigen.", ephemeral=True)
+            return False
+        return True
+
+    @discord.ui.button(label="Auftrag bestaetigen", style=discord.ButtonStyle.success, emoji="✅")
+    async def confirm(self, interaction, button):
+        guild=interaction.guild
+        try:
+            if self.action=="textkanal":
+                category=None
+                if self.category:
+                    category=discord.utils.get(guild.categories, name=self.category)
+                    if category is None:
+                        return await interaction.response.send_message("Die Kategorie wurde nicht gefunden. Bitte pruefe den Namen.",ephemeral=True)
+                channel=await guild.create_text_channel(self.name,category=category,reason=f"Serverauftrag von {interaction.user}")
+                result=f"Textkanal {channel.mention} wurde erstellt."
+            elif self.action=="sprachkanal":
+                category=None
+                if self.category:
+                    category=discord.utils.get(guild.categories, name=self.category)
+                    if category is None:
+                        return await interaction.response.send_message("Die Kategorie wurde nicht gefunden.",ephemeral=True)
+                channel=await guild.create_voice_channel(self.name,category=category,reason=f"Serverauftrag von {interaction.user}")
+                result=f"Sprachkanal **{channel.name}** wurde erstellt."
+            elif self.action=="kategorie":
+                category=await guild.create_category(self.name,reason=f"Serverauftrag von {interaction.user}")
+                result=f"Kategorie **{category.name}** wurde erstellt."
+            elif self.action=="ankuendigung":
+                channel=discord.utils.get(guild.text_channels,name=self.name)
+                if channel is None:
+                    return await interaction.response.send_message("Diesen Textkanal gibt es nicht. Bitte pruefe den Kanalnamen.",ephemeral=True)
+                await channel.send(self.message)
+                result=f"Nachricht wurde in {channel.mention} gesendet."
+            else:
+                return await interaction.response.send_message("Unbekannter Auftrag.",ephemeral=True)
+            await interaction.response.edit_message(content="✅ "+result,embed=None,view=None)
+        except discord.Forbidden:
+            await interaction.response.send_message("Mir fehlt die benoetigte Discord-Berechtigung. Pruefe Kanal verwalten bzw. Nachrichten senden.",ephemeral=True)
+        except discord.HTTPException as error:
+            print("Serverauftrag Discord-Fehler:",repr(error))
+            await interaction.response.send_message("Discord konnte den Auftrag gerade nicht ausfuehren.",ephemeral=True)
+
+    @discord.ui.button(label="Abbrechen", style=discord.ButtonStyle.danger, emoji="✖️")
+    async def cancel(self, interaction, button):
+        await interaction.response.edit_message(content="Auftrag abgebrochen.",embed=None,view=None)
+
+@bot.tree.command(name="serverauftrag", description="Gib dem Serverassistenten einen Auftrag in normaler Sprache")
+@app_commands.describe(auftrag="Zum Beispiel: Erstelle einen Kanal namens bewerbungen")
+async def serverauftrag(interaction: discord.Interaction, auftrag: str):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    text=auftrag.strip()
+    if len(text)>800:
+        return await interaction.response.send_message("Der Auftrag ist zu lang (maximal 800 Zeichen).",ephemeral=True)
+    low=text.lower()
+    action=name=category=message=""
+    if not interaction.user.guild_permissions.manage_channels:
+        return await interaction.response.send_message("Du brauchst die Berechtigung **Kanaele verwalten**, um Serverauftraege zu erteilen.",ephemeral=True)
+
+    # Kanal oder Kategorie erstellen
+    m=re.search(r"(?:erstelle|erstell|mache|mach|lege an)\s+(?:einen?\s+)?(?:textkanal|kanal)\s+(?:namens?\s+|mit dem namen\s+)?([a-zA-Z0-9_-]{1,90})(?:\s+in der kategorie\s+([a-zA-Z0-9 _-]{1,80}))?",text,re.I)
+    if m:
+        action="textkanal"; name=m.group(1).lower().replace("_","-"); category=m.group(2).strip() if m.group(2) else ""
+    else:
+        m=re.search(r"(?:erstelle|erstell|mache|mach|lege an)\s+(?:einen?\s+)?sprachkanal\s+(?:namens?\s+)?([a-zA-Z0-9_-]{1,90})(?:\s+in der kategorie\s+([a-zA-Z0-9 _-]{1,80}))?",text,re.I)
+        if m:
+            action="sprachkanal"; name=m.group(1).lower().replace("_","-"); category=m.group(2).strip() if m.group(2) else ""
+        else:
+            m=re.search(r"(?:erstelle|erstell|mache|mach|lege an)\s+(?:eine?\s+)?kategorie\s+(?:namens?\s+)?([a-zA-Z0-9 _-]{1,90})",text,re.I)
+            if m:
+                action="kategorie"; name=m.group(1).strip()
+            else:
+                m=re.search(r"(?:schicke|sende|poste)\s+(?:eine?\s+)?(?:ankuendigung|nachricht)\s+in\s+(?:#)?([a-zA-Z0-9_-]{1,90})\s*:\s*(.+)",text,re.I|re.S)
+                if m:
+                    if not interaction.user.guild_permissions.manage_messages:
+                        return await interaction.response.send_message("Fuer Ankuendigungen brauchst du **Nachrichten verwalten**.",ephemeral=True)
+                    action="ankuendigung"; name=m.group(1).lower(); message=m.group(2).strip()
+                    if not message or len(message)>1800:
+                        return await interaction.response.send_message("Die Nachricht muss zwischen 1 und 1800 Zeichen lang sein.",ephemeral=True)
+    if not action:
+        return await interaction.response.send_message(
+            "Diesen Auftrag verstehe ich noch nicht. Beispiele:\n"
+            "• Erstelle einen Kanal namens bewerbungen\n"
+            "• Erstelle einen Sprachkanal namens Besprechung\n"
+            "• Erstelle eine Kategorie namens Support\n"
+            "• Erstelle einen Kanal namens fragen in der Kategorie Support\n"
+            "• Schicke eine Ankuendigung in news: Das Event startet um 19 Uhr.",
+            ephemeral=True)
+    preview=discord.Embed(title="Serverauftrag – bitte pruefen",description=f"**Dein Auftrag:** {text}\n\n**Aktion:** {action}\n**Name/Ziel:** {name}",color=discord.Color.orange())
+    if category: preview.add_field(name="Kategorie",value=category)
+    if message: preview.add_field(name="Nachricht",value=message[:1000],inline=False)
+    await interaction.response.send_message(embed=preview,view=ServerActionConfirm(interaction.user.id,action,name,category,message),ephemeral=True)
