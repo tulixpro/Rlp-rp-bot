@@ -67,9 +67,7 @@ async def status_update():
  ch=bot.get_channel(int(cfg("status_channel") or 0)) if cfg("status_channel") else None
  if isinstance(ch,discord.VoiceChannel) and PLACE:
   try:
-   async with aiohttp.ClientSession() as session:
-    async with session.get("https://games.roblox.com/v1/games?universeIds="+PLACE) as response:data=await response.json()
-   game=data.get("data",[{}])[0]; name="🎮 Roblox: Online | "+str(game.get("playing",0))+" Spieler" if game else "🎮 Roblox: Unbekannt"
+   state,players=await game_info(); name="🎮 Roblox: "+state+" | "+str(players)+" Spieler"
    if ch.name!=name[:95]:await ch.edit(name=name[:95])
   except Exception as error:print("Statusfehler",error)
 @bot.event
