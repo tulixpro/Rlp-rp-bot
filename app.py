@@ -53,12 +53,12 @@ class Ticket(discord.ui.View):
  def __init__(self):super().__init__(timeout=None)
  @discord.ui.button(label="Ticket erstellen",style=discord.ButtonStyle.primary,custom_id="rlp:ticket")
  async def create(self,i,b):
-  ch=await i.guild.create_text_channel("ticket-"+i.user.name.lower().replace(" ","-")[:20],overwrites={i.guild.default_role:discord.PermissionOverwrite(view_channel=False),i.user:discord.PermissionOverwrite(view_channel=True,send_messages=True),i.guild.me:discord.PermissionOverwrite(view_channel=True,send_messages=True)})
+  ch=await i.guild.create_text_channel("ticket-"+i.user.name.lower().replace(" ","-")[:20],overwrites={i.guild.default_role:discord.PermissionOverwrite(view_channel=False),i.user:discord.PermissionOverwrite(view_channel=True,send_messages=True),i.guild.me:discord.PermissionOverwrite(view_channel=True,send_messages=True)},topic="owner:"+str(i.user.id))
   await ch.send(f"{i.user.mention} Beschreibe dein Anliegen. Das Team hilft dir bald.",view=TicketClose())
   await i.response.send_message("Ticket erstellt: "+ch.mention,ephemeral=True)
 @bot.event
 async def on_ready():
- global loop; loop=asyncio.get_running_loop(); bot.add_view(Ticket())
+ global loop; loop=asyncio.get_running_loop(); bot.add_view(Ticket()); bot.add_view(TicketClose())
  if not getattr(bot,"synced",False): await bot.tree.sync(); bot.synced=True
  print("Bot online",bot.user)
  if not status_update.is_running(): status_update.start()
