@@ -13,3 +13,5 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m py_compile app.py
+
+# Re-run syntax validation on every repository update.
