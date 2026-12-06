@@ -109,9 +109,9 @@ async def verify(i:discord.Interaction,username:str):
 @bot.tree.command(name="verifycheck",description="Roblox-Code pruefen")
 async def verifycheck(i:discord.Interaction):
  await i.response.defer(ephemeral=True)
+ if not i.guild:return await i.followup.send("Dieser Befehl funktioniert nur auf einem Discord-Server.",ephemeral=True)
  row=db.execute("SELECT rid,name,code FROM verify WHERE uid=?",(str(i.user.id),)).fetchone()
- if not row:return await i.response.send_message("Zuerst /verify nutzen.",ephemeral=True)
- p=await roblox(row[1])
+ if not row:return await i.followup.send("Zuerst /verify nutzen.",ephemeral=True)
  try: p=await roblox(row[1])
  except Exception as e:
   print("Verifycheck Roblox API Fehler:",repr(e)); return await i.followup.send("Roblox konnte gerade nicht erreicht werden. Bitte später erneut versuchen.",ephemeral=True)
@@ -126,7 +126,7 @@ async def verifycheck(i:discord.Interaction):
 @bot.tree.command(name="ticketpanel",description="Ticket-Panel senden")
 @app_commands.checks.has_permissions(manage_guild=True)
 async def ticketpanel(i:discord.Interaction):
- await i.channel.send("RLP RP Support – klicke zum Erstellen eines Tickets.",view=Ticket());await i.response.send_message("Panel gesendet.",ephemeral=True)
+ await i.channel.send("RLP RP – Support & Bewerbungen. Wähle eine Option:",view=TicketPanel());await i.response.send_message("Panel gesendet.",ephemeral=True)
 @bot.tree.command(name="ask",description="Support-Assistent fragen")
 async def ask(i:discord.Interaction,frage:str):
  await i.response.defer(ephemeral=True)
