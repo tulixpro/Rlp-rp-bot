@@ -174,11 +174,11 @@ def login():
 @web.get("/dashboard")
 def dashboard():
  if not session.get("admin"):return redirect("/")
- keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
+ keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
 @web.post("/save")
 def save():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
- for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel"]:put(k,request.form.get(k,""))
+ for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel"]:put(k,request.form.get(k,""))
  put("welcome_text",request.form.get("welcome_text","")[:500])
  return redirect("/dashboard")
 @web.post("/announce")
@@ -194,6 +194,8 @@ def logout():session.clear();return redirect("/")
 
 # Security logging and RP service numbers
 db.execute("CREATE TABLE IF NOT EXISTS service_numbers(gid TEXT, uid TEXT, job TEXT, number TEXT, created_at TEXT, PRIMARY KEY(gid,uid))")
+db.execute("CREATE TABLE IF NOT EXISTS duty_sessions(gid TEXT, uid TEXT, job TEXT, started_at TEXT, PRIMARY KEY(gid,uid))")
+db.execute("CREATE TABLE IF NOT EXISTS rp_characters(gid TEXT, uid TEXT, rp_name TEXT, department TEXT, rank TEXT, bio TEXT, updated_at TEXT, PRIMARY KEY(gid,uid))")
 db.commit()
 
 async def send_security_log(guild, text):
@@ -581,6 +583,96 @@ async def rp_hilfe(interaction: discord.Interaction):
     embed.add_field(name="🛠 Server",value="`/serverauftrag` – bestätigungspflichtige Serveraufträge",inline=False)
     embed.set_footer(text="RP-Befehle sind nur für fiktive Spielsituationen gedacht.")
     await interaction.response.send_message(embed=embed,ephemeral=True)
+
+
+
+
+# Dienstsystem und Charakterprofile (ausschliesslich fiktive RP-Daten)
+class DepartmentChoice(str, __import__("enum").Enum):
+    POLIZEI = "Polizei"
+    FEUERWEHR = "Feuerwehr"
+    RETTUNGSDIENST = "Rettungsdienst"
+    VERWALTUNG = "Verwaltung"
+
+@bot.tree.command(name="dienst", description="RP-Dienst beginnen oder beenden")
+@app_commands.describe(aktion="Dienstbeginn oder Dienstende", bereich="Dein RP-Bereich")
+@app_commands.choices(aktion=[
+    app_commands.Choice(name="Dienst beginnen", value="start"),
+    app_commands.Choice(name="Dienst beenden", value="ende")
+], bereich=[
+    app_commands.Choice(name="Polizei", value="Polizei"),
+    app_commands.Choice(name="Feuerwehr", value="Feuerwehr"),
+    app_commands.Choice(name="Rettungsdienst", value="Rettungsdienst"),
+    app_commands.Choice(name="Verwaltung", value="Verwaltung")
+])
+async def dienst(interaction: discord.Interaction, aktion: app_commands.Choice[str], bereich: app_commands.Choice[str]):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
+    gid, uid = str(interaction.guild.id), str(interaction.user.id)
+    row = db.execute("SELECT job,started_at FROM duty_sessions WHERE gid=? AND uid=?", (gid,uid)).fetchone()
+    if aktion.value == "start":
+        if row:
+            return await interaction.response.send_message(f"Du bist bereits seit <t:{int(datetime.fromisoformat(row[1]).timestamp())}:R> im Dienst ({row[0]}).", ephemeral=True)
+        started = datetime.now(timezone.utc).isoformat()
+        db.execute("INSERT INTO duty_sessions VALUES(?,?,?,?)", (gid,uid,bereich.value,started)); db.commit()
+        message = f"🟢 **Dienstbeginn** · {interaction.user.mention} · {bereich.value}"
+    else:
+        if not row:
+            return await interaction.response.send_message("Du bist aktuell nicht im Dienst.", ephemeral=True)
+        started_at = datetime.fromisoformat(row[1])
+        duration = max(0, int((datetime.now(timezone.utc)-started_at).total_seconds()))
+        hours, rem = divmod(duration,3600); minutes = rem//60
+        db.execute("DELETE FROM duty_sessions WHERE gid=? AND uid=?", (gid,uid)); db.commit()
+        message = f"🔴 **Dienstende** · {interaction.user.mention} · {row[0]} · Dienstzeit: **{hours} Std. {minutes} Min.**"
+    log_id = cfg("duty_log_channel")
+    log_channel = interaction.guild.get_channel(int(log_id)) if log_id.isdigit() else None
+    if log_channel:
+        await log_channel.send(message)
+    await interaction.response.send_message(message, ephemeral=True)
+
+@bot.tree.command(name="dienststatus", description="Zeigt alle aktuell aktiven RP-Dienste")
+async def dienststatus(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
+    rows = db.execute("SELECT uid,job,started_at FROM duty_sessions WHERE gid=? ORDER BY started_at", (str(interaction.guild.id),)).fetchall()
+    embed = discord.Embed(title="🟢 Aktive RP-Dienste", color=discord.Color.green())
+    if not rows:
+        embed.description = "Aktuell ist niemand im Dienst."
+    else:
+        for uid, job, started in rows[:25]:
+            stamp = int(datetime.fromisoformat(started).timestamp())
+            member = interaction.guild.get_member(int(uid))
+            label = member.mention if member else f"Mitglied {uid}"
+            embed.add_field(name=job, value=f"{label} · seit <t:{stamp}:R>", inline=False)
+    await interaction.response.send_message(embed=embed)
+
+@bot.tree.command(name="charakter", description="Speichert dein fiktives RP-Charakterprofil")
+@app_commands.describe(rp_name="Name deiner RP-Figur", bereich="Polizei, Feuerwehr, Rettungsdienst oder Zivil", rang="Rang deiner Figur", hintergrund="Kurze fiktive Hintergrundgeschichte")
+async def charakter(interaction: discord.Interaction, rp_name: str, bereich: str, rang: str, hintergrund: str):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
+    values = [rp_name.strip(), bereich.strip(), rang.strip(), hintergrund.strip()]
+    limits = [60,60,60,700]
+    if any(not v or len(v)>limit for v,limit in zip(values,limits)):
+        return await interaction.response.send_message("Bitte fülle alle Felder aus. Maximal: Name/Bereich/Rang 60, Hintergrund 700 Zeichen.", ephemeral=True)
+    db.execute("INSERT OR REPLACE INTO rp_characters VALUES(?,?,?,?,?,?,?)", (str(interaction.guild.id),str(interaction.user.id),*values,datetime.now(timezone.utc).isoformat()))
+    db.commit()
+    await interaction.response.send_message("Dein fiktives RP-Charakterprofil wurde gespeichert. Nutze /rp-profil, um es anzusehen.", ephemeral=True)
+
+@bot.tree.command(name="rp-profil", description="Zeigt ein gespeichertes RP-Charakterprofil")
+@app_commands.describe(mitglied="Optional: Mitglied, dessen RP-Profil angezeigt werden soll")
+async def rp_profil(interaction: discord.Interaction, mitglied: discord.Member = None):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
+    target = mitglied or interaction.user
+    row = db.execute("SELECT rp_name,department,rank,bio,updated_at FROM rp_characters WHERE gid=? AND uid=?", (str(interaction.guild.id),str(target.id))).fetchone()
+    if not row:
+        return await interaction.response.send_message("Für dieses Mitglied ist noch kein RP-Profil gespeichert.", ephemeral=True)
+    embed = discord.Embed(title="🎭 RP-Charakter: "+row[0], description=row[3], color=discord.Color.blurple())
+    embed.add_field(name="Bereich",value=row[1],inline=True)
+    embed.add_field(name="Rang",value=row[2],inline=True)
+    embed.set_footer(text="Fiktive Roleplay-Angaben · zuletzt aktualisiert "+datetime.fromisoformat(row[4]).strftime("%d.%m.%Y"))
+    await interaction.response.send_message(embed=embed)
 
 
 # Start erst nach Definition aller Discord-Views und Commands
