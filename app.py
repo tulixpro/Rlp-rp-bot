@@ -33,7 +33,12 @@ async def game_info():
   game=data.get("data",[{}])[0]
   return ("Online",int(game.get("playing",0))) if game else ("Unbekannt",0)
 async def answer(q):
- if not AI_KEY:return "KI-Support ist noch nicht eingerichtet. Bitte erstelle ein Ticket."
+ if not AI_KEY:
+  low=q.lower()
+  if any(x in low for x in ["verify","verifizierung","roblox"]): return "Bei der Roblox-Verifizierung: Nutze zuerst /verify mit deinem Roblox-Nutzernamen. Trage den angezeigten RLP-Code in deine öffentliche Roblox-Profilbeschreibung ein und nutze danach /verifycheck. Prüfe auch, ob die Verifizierungsrolle im Discord unter der Bot-Rolle steht."
+  if any(x in low for x in ["ticket","support","hilfe"]): return "Nutze /ticketpanel und wähle danach Support. Das Team kann dir dann privat helfen."
+  if any(x in low for x in ["bewerb","aufnahme","team"]): return "Für eine Team- oder RP-Bewerbung nutze das Bewerbungs-Panel im Server."
+  return "Der KI-Dienst ist noch nicht verbunden (OPENAI_API_KEY fehlt). Du kannst trotzdem /ticketpanel für persönliche Hilfe nutzen. Häufige Hilfe: /verify für Roblox-Verifizierung, /serverstatus für den Spielstatus und /dienstnummer für deine RP-Dienstnummer."
  headers={"Authorization":"Bearer "+AI_KEY,"Content-Type":"application/json"}
  body={"model":"gpt-4o-mini","messages":[{"role":"system","content":"Du bist deutschsprachiger Support fuer eine Roblox-RP-Community. Erfinde keine Regeln. Frage niemals nach Passwoertern, Cookies oder Login-Codes."},{"role":"user","content":q[:2500]}]}
  async with aiohttp.ClientSession() as s:
@@ -59,11 +64,11 @@ class Ticket(discord.ui.View):
   overwrites={i.guild.default_role:discord.PermissionOverwrite(view_channel=False),i.user:discord.PermissionOverwrite(view_channel=True,send_messages=True),i.guild.me:discord.PermissionOverwrite(view_channel=True,send_messages=True)}
   if support:overwrites[support]=discord.PermissionOverwrite(view_channel=True,send_messages=True)
   ch=await i.guild.create_text_channel("ticket-"+i.user.name.lower().replace(" ","-")[:20],category=category if isinstance(category,discord.CategoryChannel) else None,overwrites=overwrites,topic="owner:"+str(i.user.id))
-  await ch.send(f"{i.user.mention} Beschreibe dein Anliegen. Das Team hilft dir bald.",view=TicketClose())
+  await ch.send(f"{i.user.mention} **Support-Ticket**\nBeschreibe dein Anliegen. Das Team hilft dir bald.",view=TicketClose())
   await i.response.send_message("Ticket erstellt: "+ch.mention,ephemeral=True)
 @bot.event
 async def on_ready():
- global loop; loop=asyncio.get_running_loop(); bot.add_view(Ticket()); bot.add_view(TicketClose())
+ global loop; loop=asyncio.get_running_loop(); bot.add_view(Ticket()); bot.add_view(TicketClose()); bot.add_view(TicketPanel())
  if not getattr(bot,"synced",False): await bot.tree.sync(); bot.synced=True
  print("Bot online",bot.user)
  if not status_update.is_running(): status_update.start()
@@ -94,27 +99,41 @@ async def on_member_join(m):
   await ch.send(text.replace("{user}",m.mention).replace("{server}",m.guild.name))
 @bot.tree.command(name="verify",description="Roblox-Profil verifizieren")
 async def verify(i:discord.Interaction,username:str):
- await i.response.defer(ephemeral=True); p=await roblox(username)
+ await i.response.defer(ephemeral=True)
+ try: p=await roblox(username)
+ except Exception as e:
+  print("Verify Roblox API Fehler:",repr(e)); return await i.followup.send("Roblox konnte gerade nicht erreicht werden. Bitte versuche es in einer Minute erneut.",ephemeral=True)
  if not p:return await i.followup.send("Roblox-Nutzer nicht gefunden.",ephemeral=True)
  code="RLP-"+secrets.token_hex(4).upper(); db.execute("INSERT OR REPLACE INTO verify VALUES(?,?,?,?)",(str(i.user.id),str(p["id"]),p["name"],code));db.commit()
  profile_id=p["id"]; await i.followup.send("Fuege "+code+" in deine oeffentliche Roblox-Profilbeschreibung ein: https://www.roblox.com/users/"+str(profile_id)+"/profile. Danach /verifycheck nutzen. Niemals Passwort oder Cookie teilen.",ephemeral=True)
 @bot.tree.command(name="verifycheck",description="Roblox-Code pruefen")
 async def verifycheck(i:discord.Interaction):
+ await i.response.defer(ephemeral=True)
  row=db.execute("SELECT rid,name,code FROM verify WHERE uid=?",(str(i.user.id),)).fetchone()
  if not row:return await i.response.send_message("Zuerst /verify nutzen.",ephemeral=True)
  p=await roblox(row[1])
- if not p or str(p["id"])!=row[0] or row[2] not in (p.get("description") or ""):return await i.response.send_message("Code nicht gefunden.",ephemeral=True)
+ try: p=await roblox(row[1])
+ except Exception as e:
+  print("Verifycheck Roblox API Fehler:",repr(e)); return await i.followup.send("Roblox konnte gerade nicht erreicht werden. Bitte später erneut versuchen.",ephemeral=True)
+ if not p or str(p["id"])!=row[0] or row[2] not in (p.get("description") or ""):return await i.followup.send("Code noch nicht gefunden. Prüfe, ob er exakt in deiner öffentlichen Profilbeschreibung steht, und versuche es erneut.",ephemeral=True)
  role=i.guild.get_role(int(cfg("verified_role") or 0)) if cfg("verified_role") else None
- if not role:return await i.response.send_message("Verifizierungsrolle im Dashboard einstellen.",ephemeral=True)
- await i.user.add_roles(role);db.execute("DELETE FROM verify WHERE uid=?",(str(i.user.id),));db.commit()
- await i.response.send_message("Erfolgreich verifiziert!",ephemeral=True)
+ if not role:return await i.followup.send("Verifizierungsrolle im Dashboard einstellen.",ephemeral=True)
+ if role >= i.guild.me.top_role:return await i.followup.send("Die Verifizierungsrolle muss in den Servereinstellungen unter die höchste Bot-Rolle verschoben werden.",ephemeral=True)
+ try: await i.user.add_roles(role,reason="Roblox-Verifizierung")
+ except discord.Forbidden:return await i.followup.send("Discord verweigert die Rollenzuweisung. Prüfe die Bot-Berechtigung Rollen verwalten und die Rollenreihenfolge.",ephemeral=True)
+ db.execute("DELETE FROM verify WHERE uid=?",(str(i.user.id),));db.commit()
+ await i.followup.send("Erfolgreich verifiziert!",ephemeral=True)
 @bot.tree.command(name="ticketpanel",description="Ticket-Panel senden")
 @app_commands.checks.has_permissions(manage_guild=True)
 async def ticketpanel(i:discord.Interaction):
  await i.channel.send("RLP RP Support – klicke zum Erstellen eines Tickets.",view=Ticket());await i.response.send_message("Panel gesendet.",ephemeral=True)
-@bot.tree.command(name="ask",description="KI-Support fragen")
+@bot.tree.command(name="ask",description="Support-Assistent fragen")
 async def ask(i:discord.Interaction,frage:str):
- await i.response.defer(ephemeral=True);await i.followup.send(await answer(frage),ephemeral=True)
+ await i.response.defer(ephemeral=True)
+ try: result=await answer(frage)
+ except Exception as e:
+  print("Ask Fehler:",repr(e)); result="Der Ass ist gerade nicht erreichbar. Bitte nutze /ticketpanel, damit dir das Team helfen kann."
+ await i.followup.send(result[:1900],ephemeral=True)
 @bot.tree.command(name="serverstatus",description="Roblox-Spielstatus anzeigen")
 async def serverstatus(i:discord.Interaction):
  state,players=await game_info()
@@ -159,7 +178,7 @@ def dashboard():
 @web.post("/save")
 def save():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
- for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel"]:put(k,request.form.get(k,""))
+ for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel"]:put(k,request.form.get(k,""))
  put("welcome_text",request.form.get("welcome_text","")[:500])
  return redirect("/dashboard")
 @web.post("/announce")
@@ -250,3 +269,145 @@ async def dienstnummer(i: discord.Interaction, beruf: app_commands.Choice[str]):
 if __name__=="__main__":
  threading.Thread(target=lambda:bot.run(TOKEN),daemon=True).start()
  serve(web,host="0.0.0.0",port=int(os.getenv("PORT","10000")))
+
+# Bewerbungs-Tickets und zusätzliche Moderationsbefehle
+class ApplicationModal(discord.ui.Modal, title="RLP RP – Bewerbung"):
+    rp_name = discord.ui.TextInput(label="Dein RP-Name", max_length=80)
+    age = discord.ui.TextInput(label="Wie alt bist du?", max_length=3)
+    department = discord.ui.TextInput(label="Bereich / Abteilung", placeholder="z. B. Polizei, Feuerwehr, Support", max_length=80)
+    experience = discord.ui.TextInput(label="Erfahrung und Motivation", style=discord.TextStyle.paragraph, max_length=900)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        support = interaction.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
+        category = interaction.guild.get_channel(int(cfg("ticket_category") or 0)) if cfg("ticket_category") else None
+        overwrites = {
+            interaction.guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
+            interaction.guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, manage_channels=True)
+        }
+        if support:
+            overwrites[support] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
+        try:
+            channel = await interaction.guild.create_text_channel(
+                "bewerbung-" + re.sub(r"[^a-z0-9-]", "", interaction.user.name.lower().replace(" ", "-"))[:18],
+                category=category if isinstance(category, discord.CategoryChannel) else None,
+                overwrites=overwrites,
+                topic="application-owner:" + str(interaction.user.id)
+            )
+            embed = discord.Embed(title="Neue RP-Bewerbung", color=discord.Color.blurple(), timestamp=datetime.now(timezone.utc))
+            embed.add_field(name="Discord", value=interaction.user.mention, inline=True)
+            embed.add_field(name="RP-Name", value=str(self.rp_name), inline=True)
+            embed.add_field(name="Alter", value=str(self.age), inline=True)
+            embed.add_field(name="Bereich", value=str(self.department), inline=False)
+            embed.add_field(name="Erfahrung / Motivation", value=str(self.experience), inline=False)
+            await channel.send(content=(support.mention + " " if support else "") + f"Bewerbung von {interaction.user.mention}", embed=embed, view=TicketClose())
+            await interaction.response.send_message("Deine Bewerbung wurde eingereicht: " + channel.mention, ephemeral=True)
+        except discord.Forbidden:
+            await interaction.response.send_message("Der Bot darf keine Bewerbungskanäle erstellen. Prüfe Kanal verwalten.", ephemeral=True)
+
+class TicketPanel(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)
+
+    @discord.ui.button(label="Support-Ticket", style=discord.ButtonStyle.primary, emoji="🎫", custom_id="rlp:support_ticket")
+    async def support_ticket(self, interaction: discord.Interaction, button: discord.ui.Button):
+        support = interaction.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
+        category = interaction.guild.get_channel(int(cfg("ticket_category") or 0)) if cfg("ticket_category") else None
+        overwrites = {
+            interaction.guild.default_role: discord.PermissionOverwrite(view_channel=False),
+            interaction.user: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
+            interaction.guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, manage_channels=True)
+        }
+        if support:
+            overwrites[support] = discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True)
+        try:
+            channel = await interaction.guild.create_text_channel(
+                "support-" + re.sub(r"[^a-z0-9-]", "", interaction.user.name.lower().replace(" ", "-"))[:18],
+                category=category if isinstance(category, discord.CategoryChannel) else None,
+                overwrites=overwrites,
+                topic="owner:" + str(interaction.user.id)
+            )
+            await channel.send(f"{interaction.user.mention} Willkommen im Support! Beschreibe hier dein Anliegen.", view=TicketClose())
+            await interaction.response.send_message("Dein Ticket: " + channel.mention, ephemeral=True)
+        except discord.Forbidden:
+            await interaction.response.send_message("Der Bot darf keine Ticketkanäle erstellen. Prüfe Kanal verwalten.", ephemeral=True)
+
+    @discord.ui.button(label="Bewerbung", style=discord.ButtonStyle.success, emoji="📝", custom_id="rlp:application")
+    async def application(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(ApplicationModal())
+
+@bot.tree.command(name="bewerbungspanel", description="Panel für Bewerbungen und Support senden")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def bewerbungspanel(interaction: discord.Interaction):
+    embed = discord.Embed(title="RLP RP – Support & Bewerbungen", description="Wähle unten aus, wobei wir dir helfen können. Bewerbungen werden privat an das Team übermittelt.", color=discord.Color.blurple())
+    await interaction.channel.send(embed=embed, view=TicketPanel())
+    await interaction.response.send_message("Panel wurde erstellt.", ephemeral=True)
+
+@bot.tree.command(name="userinfo", description="Informationen über ein Servermitglied")
+async def userinfo(interaction: discord.Interaction, mitglied: discord.Member):
+    embed = discord.Embed(title="Mitglied: " + str(mitglied), color=discord.Color.blurple())
+    embed.add_field(name="ID", value=str(mitglied.id))
+    embed.add_field(name="Beigetreten", value=discord.utils.format_dt(mitglied.joined_at, style="R") if mitglied.joined_at else "Unbekannt")
+    embed.add_field(name="Account erstellt", value=discord.utils.format_dt(mitglied.created_at, style="R"))
+    embed.add_field(name="Rollen", value=", ".join(r.mention for r in mitglied.roles[1:])[:1000] or "Keine")
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+@bot.tree.command(name="serverinfo", description="Informationen über diesen Discord-Server")
+async def serverinfo(interaction: discord.Interaction):
+    g = interaction.guild
+    embed = discord.Embed(title=g.name, color=discord.Color.blurple())
+    embed.add_field(name="Mitglieder", value=str(g.member_count))
+    embed.add_field(name="Kanäle", value=str(len(g.channels)))
+    embed.add_field(name="Rollen", value=str(len(g.roles)))
+    embed.add_field(name="Server erstellt", value=discord.utils.format_dt(g.created_at, style="D"))
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+@bot.tree.command(name="clear", description="Eine Anzahl eigener Nachrichten im Kanal löschen")
+@app_commands.describe(anzahl="Anzahl zwischen 1 und 50")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def clear(interaction: discord.Interaction, anzahl: app_commands.Range[int, 1, 50]):
+    await interaction.response.defer(ephemeral=True)
+    deleted = await interaction.channel.purge(limit=anzahl)
+    await interaction.followup.send(f"{len(deleted)} Nachrichten gelöscht.", ephemeral=True)
+
+@bot.tree.command(name="timeout", description="Ein Mitglied vorübergehend stummschalten")
+@app_commands.checks.has_permissions(moderate_members=True)
+async def timeout_member(interaction: discord.Interaction, mitglied: discord.Member, minuten: app_commands.Range[int, 1, 10080], grund: str = "Kein Grund angegeben"):
+    if mitglied.top_role >= interaction.user.top_role and interaction.user.id != interaction.guild.owner_id:
+        return await interaction.response.send_message("Du kannst dieses Mitglied aufgrund der Rollenreihenfolge nicht moderieren.", ephemeral=True)
+    try:
+        await mitglied.timeout(datetime.now(timezone.utc) + __import__("datetime").timedelta(minutes=minuten), reason=grund[:400])
+        await interaction.response.send_message(f"{mitglied.mention} erhielt einen Timeout für {minuten} Minuten.", ephemeral=True)
+        await send_security_log(interaction.guild, f"⏳ {mitglied.mention} erhielt Timeout: {minuten} Minuten. Grund: {grund[:300]}")
+    except discord.Forbidden:
+        await interaction.response.send_message("Mir fehlt die Berechtigung oder meine Rolle steht zu niedrig.", ephemeral=True)
+
+@bot.tree.command(name="kick", description="Ein Mitglied vom Server entfernen")
+@app_commands.checks.has_permissions(kick_members=True)
+async def kick_member(interaction: discord.Interaction, mitglied: discord.Member, grund: str = "Kein Grund angegeben"):
+    if mitglied.top_role >= interaction.user.top_role and interaction.user.id != interaction.guild.owner_id:
+        return await interaction.response.send_message("Du kannst dieses Mitglied aufgrund der Rollenreihenfolge nicht moderieren.", ephemeral=True)
+    try:
+        await mitglied.kick(reason=grund[:400])
+        await interaction.response.send_message(f"{mitglied} wurde vom Server entfernt.", ephemeral=True)
+        await send_security_log(interaction.guild, f"👢 {mitglied} wurde gekickt. Grund: {grund[:300]}")
+    except discord.Forbidden:
+        await interaction.response.send_message("Mir fehlt die Berechtigung oder meine Rolle steht zu niedrig.", ephemeral=True)
+
+@bot.tree.error
+async def on_app_command_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
+    print("Slash-Command Fehler:", repr(error))
+    if isinstance(error, app_commands.MissingPermissions):
+        message = "Dir fehlen die nötigen Discord-Berechtigungen für diesen Befehl."
+    elif isinstance(error, app_commands.BotMissingPermissions):
+        message = "Dem Bot fehlen Discord-Berechtigungen. Bitte prüfe seine Rollen und Rechte."
+    else:
+        message = "Der Befehl ist fehlgeschlagen. Bitte versuche es erneut oder erstelle ein Support-Ticket."
+    try:
+        if interaction.response.is_done():
+            await interaction.followup.send(message, ephemeral=True)
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
+    except discord.HTTPException:
+        pass
+
