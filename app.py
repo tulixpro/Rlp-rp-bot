@@ -147,4 +147,4 @@ def announce():
 def logout():session.clear();return redirect("/")
 if __name__=="__main__":
  threading.Thread(target=lambda:bot.run(TOKEN),daemon=True).start()
- web.run(host="0.0.0.0",port=int(os.getenv("PORT","10000")))
+ serve(web,host="0.0.0.0",port=int(os.getenv("PORT","10000")))
