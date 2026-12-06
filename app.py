@@ -517,3 +517,70 @@ async def serverauftrag(interaction: discord.Interaction, auftrag: str):
     if category: preview.add_field(name="Kategorie",value=category)
     if message: preview.add_field(name="Nachricht",value=message[:1000],inline=False)
     await interaction.response.send_message(embed=preview,view=ServerActionConfirm(interaction.user.id,action,name,category,message),ephemeral=True)
+
+
+# RP-Werkzeuge: Einsatzmeldungen, Funkverkehr und Notruf
+@bot.tree.command(name="einsatz", description="Einen RP-Einsatz im aktuellen Kanal bekanntgeben")
+@app_commands.describe(titel="Kurzer Einsatzname", ort="Ort des Einsatzes", einheiten="Beteiligte Einheiten", lage="Beschreibung der RP-Lage")
+@app_commands.checks.has_permissions(manage_messages=True)
+async def einsatz(interaction: discord.Interaction, titel: str, ort: str, einheiten: str, lage: str):
+    if len(titel)>100 or len(ort)>100 or len(einheiten)>300 or len(lage)>1000:
+        return await interaction.response.send_message("Bitte kürze die Angaben: Titel/Ort max. 100, Einheiten max. 300, Lage max. 1000 Zeichen.",ephemeral=True)
+    embed=discord.Embed(title="🚨 RP-EINSATZ: "+titel,color=discord.Color.red(),timestamp=datetime.now(timezone.utc))
+    embed.add_field(name="📍 Einsatzort",value=ort,inline=True)
+    embed.add_field(name="🚓 Einheiten",value=einheiten,inline=True)
+    embed.add_field(name="📝 Lage",value=lage,inline=False)
+    embed.set_footer(text="RLP RP • Fiktiver Roleplay-Einsatz")
+    await interaction.response.send_message(embed=embed)
+
+@bot.tree.command(name="funk", description="Eine formatierte RP-Funkmeldung senden")
+@app_commands.describe(rufname="Dein RP-Rufname oder deine Dienstnummer", nachricht="Funkdurchsage")
+async def funk(interaction: discord.Interaction, rufname: str, nachricht: str):
+    if len(rufname)>60 or not nachricht.strip() or len(nachricht)>1200:
+        return await interaction.response.send_message("Rufname max. 60 Zeichen; Nachricht 1 bis 1200 Zeichen.",ephemeral=True)
+    embed=discord.Embed(description=nachricht,color=discord.Color.dark_teal(),timestamp=datetime.now(timezone.utc))
+    embed.set_author(name="📻 FUNKVERKEHR • "+rufname)
+    embed.set_footer(text="RLP RP • In-Character")
+    await interaction.response.send_message(embed=embed,allowed_mentions=discord.AllowedMentions.none())
+
+@bot.tree.command(name="notruf", description="Einen privaten RP-Notruf an das Team melden")
+@app_commands.describe(ort="Ort des Notrufs", grund="Was ist passiert? (nur RP, keine echten Notfälle)")
+async def notruf(interaction: discord.Interaction, ort: str, grund: str):
+    if len(ort)>120 or not grund.strip() or len(grund)>900:
+        return await interaction.response.send_message("Ort max. 120 Zeichen; Beschreibung 1 bis 900 Zeichen.",ephemeral=True)
+    support=interaction.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
+    category=interaction.guild.get_channel(int(cfg("ticket_category") or 0)) if cfg("ticket_category") else None
+    overwrites={
+        interaction.guild.default_role:discord.PermissionOverwrite(view_channel=False),
+        interaction.user:discord.PermissionOverwrite(view_channel=True,send_messages=True,read_message_history=True),
+        interaction.guild.me:discord.PermissionOverwrite(view_channel=True,send_messages=True,read_message_history=True,manage_channels=True)
+    }
+    if support: overwrites[support]=discord.PermissionOverwrite(view_channel=True,send_messages=True,read_message_history=True)
+    try:
+        channel=await interaction.guild.create_text_channel(
+            "notruf-"+re.sub(r"[^a-z0-9-]","",interaction.user.name.lower().replace(" ","-"))[:16],
+            category=category if isinstance(category,discord.CategoryChannel) else None,
+            overwrites=overwrites,
+            topic="owner:"+str(interaction.user.id)
+        )
+        embed=discord.Embed(title="📞 RP-Notruf",color=discord.Color.red(),timestamp=datetime.now(timezone.utc))
+        embed.add_field(name="Meldende Person",value=interaction.user.mention)
+        embed.add_field(name="Ort",value=ort,inline=True)
+        embed.add_field(name="Sachverhalt",value=grund,inline=False)
+        embed.set_footer(text="Ausschließlich fiktives Roleplay – kein echter Notruf")
+        await channel.send(content=(support.mention+" " if support else "")+interaction.user.mention,embed=embed,view=TicketClose())
+        await interaction.response.send_message("Dein RP-Notruf wurde privat übermittelt: "+channel.mention,ephemeral=True)
+    except discord.Forbidden:
+        await interaction.response.send_message("Der Bot darf keinen privaten Notruf-Kanal erstellen. Prüfe Kanal verwalten.",ephemeral=True)
+
+@bot.tree.command(name="rp-hilfe", description="Zeigt die Roleplay-Befehle des Bots")
+async def rp_hilfe(interaction: discord.Interaction):
+    embed=discord.Embed(title="RLP RP • Befehlsübersicht",description="Werkzeuge für unser fiktives Roleplay.",color=discord.Color.blurple())
+    embed.add_field(name="🚨 Einsatz",value="`/einsatz` – Einsatzmeldung im aktuellen Kanal",inline=False)
+    embed.add_field(name="📻 Funk",value="`/funk` – formatierte Funkdurchsage",inline=False)
+    embed.add_field(name="📞 Notruf",value="`/notruf` – privater RP-Notruf ans Team",inline=False)
+    embed.add_field(name="👮 Dienst",value="`/dienstnummer` – RP-Dienstnummer beantragen",inline=False)
+    embed.add_field(name="📝 Bewerbung",value="`/bewerbungspanel` – Bewerbungs- und Supportpanel (Team)",inline=False)
+    embed.add_field(name="🛠 Server",value="`/serverauftrag` – bestätigungspflichtige Serveraufträge",inline=False)
+    embed.set_footer(text="RP-Befehle sind nur für fiktive Spielsituationen gedacht.")
+    await interaction.response.send_message(embed=embed,ephemeral=True)
