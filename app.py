@@ -196,6 +196,7 @@ def logout():session.clear();return redirect("/")
 db.execute("CREATE TABLE IF NOT EXISTS service_numbers(gid TEXT, uid TEXT, job TEXT, number TEXT, created_at TEXT, PRIMARY KEY(gid,uid))")
 db.execute("CREATE TABLE IF NOT EXISTS duty_sessions(gid TEXT, uid TEXT, job TEXT, started_at TEXT, PRIMARY KEY(gid,uid))")
 db.execute("CREATE TABLE IF NOT EXISTS rp_characters(gid TEXT, uid TEXT, rp_name TEXT, department TEXT, rank TEXT, bio TEXT, updated_at TEXT, PRIMARY KEY(gid,uid))")
+db.execute("CREATE TABLE IF NOT EXISTS rp_incidents(gid TEXT, incident_id TEXT, title TEXT, location TEXT, units TEXT, details TEXT, status TEXT, created_by TEXT, created_at TEXT, closed_at TEXT, PRIMARY KEY(gid,incident_id))")
 db.commit()
 
 async def send_security_log(guild, text):
@@ -519,19 +520,62 @@ async def serverauftrag(interaction: discord.Interaction, auftrag: str):
 
 
 # RP-Werkzeuge: Einsatzmeldungen, Funkverkehr und Notruf
-@bot.tree.command(name="einsatz", description="Einen RP-Einsatz im aktuellen Kanal bekanntgeben")
+@bot.tree.command(name="einsatz", description="Einen RP-Einsatz anlegen und bekanntgeben")
 @app_commands.describe(titel="Kurzer Einsatzname", ort="Ort des Einsatzes", einheiten="Beteiligte Einheiten", lage="Beschreibung der RP-Lage")
 @app_commands.checks.has_permissions(manage_messages=True)
 async def einsatz(interaction: discord.Interaction, titel: str, ort: str, einheiten: str, lage: str):
-    if len(titel)>100 or len(ort)>100 or len(einheiten)>300 or len(lage)>1000:
-        return await interaction.response.send_message("Bitte kürze die Angaben: Titel/Ort max. 100, Einheiten max. 300, Lage max. 1000 Zeichen.",ephemeral=True)
-    embed=discord.Embed(title="🚨 RP-EINSATZ: "+titel,color=discord.Color.red(),timestamp=datetime.now(timezone.utc))
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
+    if not titel.strip() or not ort.strip() or not einheiten.strip() or not lage.strip() or len(titel)>100 or len(ort)>100 or len(einheiten)>300 or len(lage)>1000:
+        return await interaction.response.send_message("Bitte fülle alle Felder aus und beachte die Zeichenlimits.",ephemeral=True)
+    gid=str(interaction.guild.id)
+    previous=db.execute("SELECT MAX(CAST(SUBSTR(incident_id,5) AS INTEGER)) FROM rp_incidents WHERE gid=?",(gid,)).fetchone()[0] or 0
+    incident_id=f"RLP-{previous+1:04d}"
+    created=datetime.now(timezone.utc).isoformat()
+    db.execute("INSERT INTO rp_incidents VALUES(?,?,?,?,?,?,?,?,?,?)",(gid,incident_id,titel.strip(),ort.strip(),einheiten.strip(),lage.strip(),"Offen",str(interaction.user.id),created,None))
+    db.commit()
+    embed=discord.Embed(title=f"🚨 RP-EINSATZ {incident_id}: {titel}",color=discord.Color.red(),timestamp=datetime.now(timezone.utc))
     embed.add_field(name="📍 Einsatzort",value=ort,inline=True)
     embed.add_field(name="🚓 Einheiten",value=einheiten,inline=True)
+    embed.add_field(name="📊 Status",value="🟡 Offen",inline=True)
     embed.add_field(name="📝 Lage",value=lage,inline=False)
     embed.set_footer(text="RLP RP • Fiktiver Roleplay-Einsatz")
     await interaction.response.send_message(embed=embed)
 
+@bot.tree.command(name="einsatzstatus", description="Status eines RP-Einsatzes aktualisieren")
+@app_commands.describe(einsatznummer="Zum Beispiel RLP-0001", status="Neuer Einsatzstatus")
+@app_commands.choices(status=[
+    app_commands.Choice(name="Offen",value="Offen"),
+    app_commands.Choice(name="Einheiten unterwegs",value="Unterwegs"),
+    app_commands.Choice(name="Abgeschlossen",value="Abgeschlossen"),
+    app_commands.Choice(name="Abgebrochen",value="Abgebrochen")
+])
+@app_commands.checks.has_permissions(manage_messages=True)
+async def einsatzstatus(interaction: discord.Interaction, einsatznummer: str, status: app_commands.Choice[str]):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.",ephemeral=True)
+    key=einsatznummer.strip().upper()
+    row=db.execute("SELECT title,status FROM rp_incidents WHERE gid=? AND incident_id=?",(str(interaction.guild.id),key)).fetchone()
+    if not row:
+        return await interaction.response.send_message("Diese Einsatznummer wurde nicht gefunden.",ephemeral=True)
+    closed=datetime.now(timezone.utc).isoformat() if status.value in ("Abgeschlossen","Abgebrochen") else None
+    db.execute("UPDATE rp_incidents SET status=?,closed_at=? WHERE gid=? AND incident_id=?",(status.value,closed,str(interaction.guild.id),key))
+    db.commit()
+    await interaction.response.send_message(f"📋 **{key} – {row[0]}**: Status geändert von **{row[1]}** zu **{status.value}**.")
+
+@bot.tree.command(name="einsatzliste", description="Zeigt offene RP-Einsätze")
+async def einsatzliste(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfügbar.",ephemeral=True)
+    rows=db.execute("SELECT incident_id,title,location,units,status,created_at FROM rp_incidents WHERE gid=? AND status NOT IN ('Abgeschlossen','Abgebrochen') ORDER BY created_at DESC LIMIT 15",(str(interaction.guild.id),)).fetchall()
+    embed=discord.Embed(title="📟 Aktuelle RP-Einsätze",color=discord.Color.orange())
+    if not rows:
+        embed.description="Zurzeit gibt es keine offenen Einsätze."
+    else:
+        for incident_id,title,location,units,status,created in rows:
+            stamp=int(datetime.fromisoformat(created).timestamp())
+            embed.add_field(name=f"{incident_id} · {title}",value=f"📍 {location}\n🚓 {units}\nStatus: **{status}** · <t:{stamp}:R>",inline=False)
+    await interaction.response.send_message(embed=embed)
 @bot.tree.command(name="funk", description="Eine formatierte RP-Funkmeldung senden")
 @app_commands.describe(rufname="Dein RP-Rufname oder deine Dienstnummer", nachricht="Funkdurchsage")
 async def funk(interaction: discord.Interaction, rufname: str, nachricht: str):
@@ -575,7 +619,7 @@ async def notruf(interaction: discord.Interaction, ort: str, grund: str):
 @bot.tree.command(name="rp-hilfe", description="Zeigt die Roleplay-Befehle des Bots")
 async def rp_hilfe(interaction: discord.Interaction):
     embed=discord.Embed(title="RLP RP • Befehlsübersicht",description="Werkzeuge für unser fiktives Roleplay.",color=discord.Color.blurple())
-    embed.add_field(name="🚨 Einsatz",value="`/einsatz` – Einsatzmeldung im aktuellen Kanal",inline=False)
+    embed.add_field(name="🚨 Einsatz",value="`/einsatz` – Einsatz anlegen\n`/einsatzliste` – offene Einsätze\n`/einsatzstatus` – Status aktualisieren",inline=False)
     embed.add_field(name="📻 Funk",value="`/funk` – formatierte Funkdurchsage",inline=False)
     embed.add_field(name="📞 Notruf",value="`/notruf` – privater RP-Notruf ans Team",inline=False)
     embed.add_field(name="👮 Dienst",value="`/dienstnummer` – RP-Dienstnummer beantragen",inline=False)
