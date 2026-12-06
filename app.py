@@ -724,7 +724,7 @@ async def rp_profil(interaction: discord.Interaction, mitglied: discord.Member =
 
 # Admin-Ruf: privater Hilfe-Kanal mit Spam-Schutz
 @bot.tree.command(name="adminrufen", description="Ruft das Admin-Team in einem privaten Hilfe-Kanal")
-@app_commands.describe grund="Warum brauchst du das Admin-Team?")
+@app_commands.describe(grund="Warum brauchst du das Admin-Team?")
 async def adminrufen(interaction: discord.Interaction, grund: str):
     if not interaction.guild:
         return await interaction.response.send_message("Nur auf einem Server verfügbar.",ephemeral=True)
