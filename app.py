@@ -4,6 +4,7 @@ import discord, aiohttp
 from discord.ext import commands, tasks
 from discord import app_commands
 from flask import Flask, request, session, redirect, render_template_string
+from waitress import serve
 TOKEN=os.environ["DISCORD_TOKEN"]
 ADMIN=os.environ["ADMIN_USERNAME"]; PASSWORD=os.environ["ADMIN_PASSWORD"]; SECRET=os.environ["FLASK_SECRET_KEY"]
 AI_KEY=os.getenv("OPENAI_API_KEY",""); PLACE=os.getenv("ROBLOX_PLACE_ID","")
@@ -53,7 +54,11 @@ class Ticket(discord.ui.View):
  def __init__(self):super().__init__(timeout=None)
  @discord.ui.button(label="Ticket erstellen",style=discord.ButtonStyle.primary,custom_id="rlp:ticket")
  async def create(self,i,b):
-  ch=await i.guild.create_text_channel("ticket-"+i.user.name.lower().replace(" ","-")[:20],overwrites={i.guild.default_role:discord.PermissionOverwrite(view_channel=False),i.user:discord.PermissionOverwrite(view_channel=True,send_messages=True),i.guild.me:discord.PermissionOverwrite(view_channel=True,send_messages=True)},topic="owner:"+str(i.user.id))
+  support=i.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
+  category=i.guild.get_channel(int(cfg("ticket_category") or 0)) if cfg("ticket_category") else None
+  overwrites={i.guild.default_role:discord.PermissionOverwrite(view_channel=False),i.user:discord.PermissionOverwrite(view_channel=True,send_messages=True),i.guild.me:discord.PermissionOverwrite(view_channel=True,send_messages=True)}
+  if support:overwrites[support]=discord.PermissionOverwrite(view_channel=True,send_messages=True)
+  ch=await i.guild.create_text_channel("ticket-"+i.user.name.lower().replace(" ","-")[:20],category=category if isinstance(category,discord.CategoryChannel) else None,overwrites=overwrites,topic="owner:"+str(i.user.id))
   await ch.send(f"{i.user.mention} Beschreibe dein Anliegen. Das Team hilft dir bald.",view=TicketClose())
   await i.response.send_message("Ticket erstellt: "+ch.mention,ephemeral=True)
 @bot.event
@@ -84,7 +89,7 @@ async def on_message(m):
 @bot.event
 async def on_member_join(m):
  ch=m.guild.get_channel(int(cfg("welcome_channel") or 0)) if cfg("welcome_channel") else None
- if ch: await ch.send("Willkommen "+m.mention+" auf "+m.guild.name+"!")
+ if ch:\n  text=cfg("welcome_text") or "Willkommen {user} auf {server}!"\n  await ch.send(text.replace("{user}",m.mention).replace("{server}",m.guild.name))
 @bot.tree.command(name="verify",description="Roblox-Profil verifizieren")
 async def verify(i:discord.Interaction,username:str):
  await i.response.defer(ephemeral=True); p=await roblox(username)
