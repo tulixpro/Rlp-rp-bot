@@ -89,7 +89,9 @@ async def on_message(m):
 @bot.event
 async def on_member_join(m):
  ch=m.guild.get_channel(int(cfg("welcome_channel") or 0)) if cfg("welcome_channel") else None
- if ch:\n  text=cfg("welcome_text") or "Willkommen {user} auf {server}!"\n  await ch.send(text.replace("{user}",m.mention).replace("{server}",m.guild.name))
+ if ch:
+  text=cfg("welcome_text") or "Willkommen {user} auf {server}!"
+  await ch.send(text.replace("{user}",m.mention).replace("{server}",m.guild.name))
 @bot.tree.command(name="verify",description="Roblox-Profil verifizieren")
 async def verify(i:discord.Interaction,username:str):
  await i.response.defer(ephemeral=True); p=await roblox(username)
