@@ -10,7 +10,10 @@ ADMIN=os.environ["ADMIN_USERNAME"]; PASSWORD=os.environ["ADMIN_PASSWORD"]; SECRE
 AI_KEY=os.getenv("OPENAI_API_KEY",""); PLACE=os.getenv("ROBLOX_PLACE_ID","")
 db=sqlite3.connect("bot.db",check_same_thread=False); db.execute("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT)"); db.execute("CREATE TABLE IF NOT EXISTS verify(uid TEXT PRIMARY KEY,rid TEXT,name TEXT,code TEXT)"); db.execute("CREATE TABLE IF NOT EXISTS counts(gid TEXT PRIMARY KEY,n INTEGER,last TEXT,best INTEGER)"); db.commit()
 def cfg(k):
- r=db.execute("SELECT v FROM settings WHERE k=?",(k,)).fetchone(); return r[0] if r else ""
+ r=db.execute("SELECT v FROM settings WHERE k=?",(k,)).fetchone()
+ if r and r[0]: return r[0]
+ defaults={"announcement_channel":"1579195192626512015"}
+ return defaults.get(k,"")
 def put(k,v): db.execute("INSERT OR REPLACE INTO settings VALUES(?,?)",(k,v)); db.commit()
 intents=discord.Intents.default(); intents.members=True; intents.message_content=True
 bot=commands.Bot(command_prefix="!",intents=intents); loop=None
