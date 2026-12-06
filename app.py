@@ -889,7 +889,7 @@ async def unwarn(interaction: discord.Interaction, warn_id: app_commands.Range[i
     await send_security_log(interaction.guild, f"🧹 **Verwarnung #{warn_id} entfernt**\nMitglied-ID: {row[0]}\nGrund war: {row[1][:400]}\nDurch: {interaction.user.mention}")
 
 @bot.tree.command(name="callteam", description="Benachrichtigt das Support-Team")
-@app_commands.describe grund="Wobei brauchst du Hilfe?")
+@app_commands.describe(grund="Wobei brauchst du Hilfe?")
 async def callteam(interaction: discord.Interaction, grund: str):
     if not interaction.guild:
         return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
