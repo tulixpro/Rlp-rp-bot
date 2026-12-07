@@ -998,6 +998,31 @@ async def job_waehlen(interaction: discord.Interaction, beruf: app_commands.Choi
     await interaction.response.send_message(f"Du bist jetzt **{beruf.value}**! Deine Job-Rolle wurde vergeben.", ephemeral=True)
     await send_security_log(interaction.guild, f"RP-Job gewaehlt: {interaction.user.mention} – {beruf.value}")
 
+@bot.tree.command(name="crime-chat-setup", description="Erstellt einen privaten Crime-Chat fuer Mitglieder mit Crime-Rolle")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def crime_chat_setup(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.", ephemeral=True)
+    roles = configured_job_roles(interaction.guild)
+    crime_role = roles.get("Crime")
+    if not crime_role:
+        return await interaction.response.send_message("Bitte zuerst job_role_crime im Dashboard mit der Crime-Rollen-ID eintragen.", ephemeral=True)
+    if crime_role >= interaction.guild.me.top_role:
+        return await interaction.response.send_message("Die Crime-Rolle muss unter der hoechsten Bot-Rolle stehen.", ephemeral=True)
+    existing = discord.utils.get(interaction.guild.text_channels, name="crime-chat")
+    if existing:
+        return await interaction.response.send_message(f"Der Crime-Chat existiert bereits: {existing.mention}", ephemeral=True)
+    overwrites = {
+        interaction.guild.default_role: discord.PermissionOverwrite(view_channel=False),
+        crime_role: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True),
+        interaction.guild.me: discord.PermissionOverwrite(view_channel=True, send_messages=True, read_message_history=True, manage_channels=True),
+    }
+    try:
+        channel = await interaction.guild.create_text_channel("crime-chat", overwrites=overwrites, reason="Privater Crime-Chat")
+    except discord.Forbidden:
+        return await interaction.response.send_message("Mir fehlt die Berechtigung Kanaele verwalten.", ephemeral=True)
+    await interaction.response.send_message(f"Privater Crime-Chat erstellt: {channel.mention}. Nur Mitglieder mit der Crime-Rolle koennen ihn sehen.", ephemeral=True)
+
 @bot.tree.command(name="job-kuendigen", description="Beendet deinen aktuellen RP-Beruf")
 async def job_kuendigen(interaction: discord.Interaction):
     if not interaction.guild:
