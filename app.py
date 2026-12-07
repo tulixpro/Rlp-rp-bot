@@ -252,15 +252,22 @@ async def on_member_ban(guild, user):
     app_commands.Choice(name="Polizei", value="Polizei"),
     app_commands.Choice(name="Feuerwehr", value="Feuerwehr"),
     app_commands.Choice(name="Rettungsdienst", value="Rettungsdienst"),
-    app_commands.Choice(name="Verwaltung", value="Verwaltung")
+    app_commands.Choice(name="ADAC", value="ADAC"),
+    app_commands.Choice(name="Verwaltung", value="Verwaltung"),
+    app_commands.Choice(name="Zivilisten", value="Zivilisten"),
+    app_commands.Choice(name="Justiz", value="Justiz"),
+    app_commands.Choice(name="Mechaniker", value="Mechaniker")
 ])
 async def dienstnummer(i: discord.Interaction, beruf: app_commands.Choice[str]):
     if not i.guild:
         return await i.response.send_message("Dieser Befehl funktioniert nur auf einem Server.", ephemeral=True)
+    assigned_role = configured_job_roles(i.guild).get(beruf.value)
+    if not assigned_role or assigned_role not in i.user.roles:
+        return await i.response.send_message("Du musst zuerst mit /job diesen Beruf auswaehlen und die passende Rolle besitzen.", ephemeral=True)
     existing = db.execute("SELECT job,number FROM service_numbers WHERE gid=? AND uid=?", (str(i.guild.id), str(i.user.id))).fetchone()
     if existing:
         return await i.response.send_message(f"Du hast bereits **{existing[1]}** ({existing[0]}). Wende dich an die Verwaltung, wenn du den Beruf wechseln musst.", ephemeral=True)
-    prefixes = {"Polizei":"POL", "Feuerwehr":"FW", "Rettungsdienst":"RD", "Verwaltung":"V"}
+    prefixes = {"Polizei":"POL", "Feuerwehr":"FW", "Rettungsdienst":"RD", "ADAC":"ADAC", "Verwaltung":"V", "Zivilisten":"ZIV", "Justiz":"JUS", "Mechaniker":"MECH"}
     prefix = prefixes[beruf.value]
     rows = db.execute("SELECT number FROM service_numbers WHERE gid=? AND job=?", (str(i.guild.id), beruf.value)).fetchall()
     highest = 0
