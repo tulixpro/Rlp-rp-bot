@@ -976,7 +976,6 @@ def configured_job_roles(guild):
     app_commands.Choice(name="Rettungsdienst", value="Rettungsdienst"),
     app_commands.Choice(name="ADAC", value="ADAC"),
     app_commands.Choice(name="Verwaltung", value="Verwaltung"),
-    app_commands.Choice(name="Zivilisten", value="Zivilisten"),
     app_commands.Choice(name="Justiz", value="Justiz"),
     app_commands.Choice(name="Mechaniker", value="Mechaniker"),
 ])
