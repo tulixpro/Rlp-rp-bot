@@ -1114,6 +1114,22 @@ async def rechnung(interaction: discord.Interaction,empfaenger: discord.Member,b
     try:await empfaenger.send(f"Du hast auf {interaction.guild.name} die RP-Rechnung #{invoice_id} ueber {betrag:,} RLP$ erhalten. Grund: {grund.strip()}. Bezahle sie mit /rechnung-bezahlen und der Rechnungs-ID.".replace(",","."))
     except discord.HTTPException:pass
 
+@bot.tree.command(name="rechnungen",description="Zeigt deine offenen RP-Rechnungen")
+async def rechnungen(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    rows=db.execute("SELECT id,issuer,amount,reason,created_at FROM rp_invoices WHERE gid=? AND debtor=? AND status='offen' ORDER BY id DESC LIMIT 15",
+                    (str(interaction.guild.id),str(interaction.user.id))).fetchall()
+    if not rows:
+        return await interaction.response.send_message("Du hast keine offenen RP-Rechnungen.",ephemeral=True)
+    embed=discord.Embed(title="Offene RP-Rechnungen",color=discord.Color.orange())
+    for invoice_id,issuer,amount,reason,created in rows:
+        stamp=int(datetime.fromisoformat(created).timestamp())
+        member=interaction.guild.get_member(int(issuer))
+        issuer_name=member.display_name if member else "Unbekannt"
+        embed.add_field(name=f"Rechnung #{invoice_id} · {amount:,} RLP$".replace(",","."),value=f"Aussteller: {issuer_name}\nGrund: {reason[:250]}\nErstellt: <t:{stamp}:d>\nBezahlen: /rechnung-bezahlen rechnungs_id:{invoice_id}",inline=False)
+    await interaction.response.send_message(embed=embed,ephemeral=True)
+
 @bot.tree.command(name="rechnung-bezahlen",description="Bezahlt eine offene RP-Rechnung vom Bankkonto")
 async def rechnung_bezahlen(interaction: discord.Interaction,rechnungs_id: app_commands.Range[int,1,2147483647]):
     if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
