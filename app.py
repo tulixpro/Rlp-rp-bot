@@ -96,6 +96,7 @@ async def on_message(m):
   await m.reply(reply,mention_author=False)
 @bot.event
 async def on_member_join(m):
+ ensure_wallet(m.guild.id,m.id)
  ch=m.guild.get_channel(int(cfg("welcome_channel") or 0)) if cfg("welcome_channel") else None
  if ch:
   text=cfg("welcome_text") or "Willkommen {user} auf {server}!"
