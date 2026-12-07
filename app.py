@@ -166,6 +166,17 @@ async def rlp_server_setup(interaction: discord.Interaction):
 
 @bot.event
 async def on_message(m):
+ if m.guild and m.author.bot and bot.user and m.author.id != bot.user.id:
+  protected_channel = cfg("bot_ban_channel_" + str(m.guild.id))
+  if protected_channel and m.channel.id == int(protected_channel):
+   try:
+    await m.guild.ban(m.author, reason="RLP RP Bot-Schutz: Bot-Account hat im geschuetzten Chat geschrieben.")
+    print("Bot-Account dauerhaft gebannt:", m.author, "Server:", m.guild.id)
+   except discord.Forbidden:
+    print("Bot-Schutz: Keine Berechtigung oder Rollen-Hierarchie verhindert Bann fuer", m.author)
+   except discord.HTTPException as error:
+    print("Bot-Schutz Bann fehlgeschlagen:", repr(error))
+   return
  if m.author.bot:return
  if cfg("counting_channel") and m.channel.id==int(cfg("counting_channel")) and m.content.strip().isdigit():
   number=int(m.content.strip()); row=db.execute("SELECT n,last,best FROM counts WHERE gid=?",(str(m.guild.id),)).fetchone()
@@ -175,6 +186,25 @@ async def on_message(m):
  if AI_KEY and cfg("ai_channel") and m.channel.id==int(cfg("ai_channel")):
   async with m.channel.typing():reply=await answer(m.content)
   await m.reply(reply,mention_author=False)
+@bot.tree.command(name="bot-schutz-setup", description="Richtet den Chat ein, in dem fremde Bot-Accounts automatisch gebannt werden")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def bot_schutz_setup(interaction: discord.Interaction):
+ if not interaction.guild:
+  return await interaction.response.send_message("Nur auf einem Discord-Server verfuegbar.", ephemeral=True)
+ me = interaction.guild.me
+ if not me or not me.guild_permissions.ban_members:
+  return await interaction.response.send_message("Mir fehlt die Berechtigung Mitglieder bannen. Aktiviere sie in den Bot-Rollenrechten.", ephemeral=True)
+ await interaction.response.defer(ephemeral=True)
+ try:
+  channel = discord.utils.get(interaction.guild.text_channels, name="bot-schutz")
+  if channel is None:
+   channel = await interaction.guild.create_text_channel("bot-schutz", reason="RLP RP Bot-Schutz")
+  put("bot_ban_channel_" + str(interaction.guild.id), str(channel.id))
+  await channel.send("**RLP RP – Bot-Schutz aktiviert**\\nFremde Bot-Accounts, die hier schreiben, werden automatisch dauerhaft vom Discord-Server gebannt. Normale Mitglieder und dieser RLP RP Bot sind ausgenommen.")
+  await interaction.followup.send(f"Fertig! Der Bot-Schutz ist in {channel.mention} aktiv.", ephemeral=True)
+ except discord.Forbidden:
+  await interaction.followup.send("Mir fehlen Rechte zum Erstellen des Kanals oder Senden von Nachrichten.", ephemeral=True)
+
 @bot.event
 async def on_member_join(m):
  ensure_wallet(m.guild.id,m.id)
