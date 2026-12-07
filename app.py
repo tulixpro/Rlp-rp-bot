@@ -1017,6 +1017,140 @@ async def job_info(interaction: discord.Interaction):
     current = [role.name for role in roles.values() if role in interaction.user.roles]
     await interaction.response.send_message("Dein aktueller RP-Job: **" + (", ".join(current) if current else "Keiner") + "**", ephemeral=True)
 
+
+# Virtuelles RP-Wirtschaftssystem (ausschliesslich Spielgeld)
+db.execute("""CREATE TABLE IF NOT EXISTS rp_wallets(gid TEXT NOT NULL,uid TEXT NOT NULL,cash INTEGER NOT NULL DEFAULT 500,bank INTEGER NOT NULL DEFAULT 1500,last_salary TEXT,PRIMARY KEY(gid,uid))""")
+db.execute("""CREATE TABLE IF NOT EXISTS rp_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,actor TEXT NOT NULL,target TEXT,kind TEXT NOT NULL,amount INTEGER NOT NULL,note TEXT,created_at TEXT NOT NULL)""")
+db.execute("""CREATE TABLE IF NOT EXISTS rp_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,issuer TEXT NOT NULL,debtor TEXT NOT NULL,amount INTEGER NOT NULL,reason TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'offen',created_at TEXT NOT NULL,paid_at TEXT)""")
+db.commit()
+
+RP_SALARIES={"Polizei":850,"Feuerwehr":800,"Rettungsdienst":800,"ADAC":650,"Verwaltung":900,"Zivilisten":300,"Justiz":900,"Mechaniker":650}
+
+def ensure_wallet(gid,uid):
+    db.execute("INSERT OR IGNORE INTO rp_wallets(gid,uid,cash,bank,last_salary) VALUES(?,?,500,1500,NULL)",(str(gid),str(uid)))
+    db.commit()
+    return db.execute("SELECT cash,bank,last_salary FROM rp_wallets WHERE gid=? AND uid=?",(str(gid),str(uid))).fetchone()
+
+def wallet_log(guild,actor,target,kind,amount,note=""):
+    db.execute("INSERT INTO rp_transactions(gid,actor,target,kind,amount,note,created_at) VALUES(?,?,?,?,?,?,?)",
+               (str(guild.id),str(actor),str(target) if target else None,kind,int(amount),note[:300],datetime.now(timezone.utc).isoformat()))
+    db.commit()
+
+@bot.tree.command(name="konto",description="Zeigt dein RP-Bargeld und Bankguthaben")
+async def konto(interaction: discord.Interaction):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    cash,bank,last=ensure_wallet(interaction.guild.id,interaction.user.id)
+    embed=discord.Embed(title="RP-Konto",description=f"Kontoinhaber: {interaction.user.mention}",color=discord.Color.gold())
+    embed.add_field(name="Bargeld",value=f"{cash:,} RLP$".replace(",","."),inline=True)
+    embed.add_field(name="Bankguthaben",value=f"{bank:,} RLP$".replace(",","."),inline=True)
+    embed.add_field(name="Gesamtvermoegen",value=f"{cash+bank:,} RLP$".replace(",","."),inline=False)
+    await interaction.response.send_message(embed=embed,ephemeral=True)
+
+@bot.tree.command(name="einzahlen",description="Zahlt Bargeld auf dein RP-Bankkonto ein")
+async def einzahlen(interaction: discord.Interaction,betrag: app_commands.Range[int,1,1000000]):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    cash,bank,_=ensure_wallet(interaction.guild.id,interaction.user.id)
+    if cash<betrag:return await interaction.response.send_message("Du hast nicht genug Bargeld.",ephemeral=True)
+    db.execute("UPDATE rp_wallets SET cash=cash-?,bank=bank+? WHERE gid=? AND uid=?",(betrag,betrag,str(interaction.guild.id),str(interaction.user.id)))
+    db.commit();wallet_log(interaction.guild,interaction.user.id,None,"Einzahlung",betrag)
+    await interaction.response.send_message(f"{betrag:,} RLP$ wurden eingezahlt.".replace(",","."),ephemeral=True)
+
+@bot.tree.command(name="abheben",description="Hebt Geld von deinem RP-Bankkonto ab")
+async def abheben(interaction: discord.Interaction,betrag: app_commands.Range[int,1,1000000]):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    cash,bank,_=ensure_wallet(interaction.guild.id,interaction.user.id)
+    if bank<betrag:return await interaction.response.send_message("Dein Bankguthaben reicht nicht aus.",ephemeral=True)
+    db.execute("UPDATE rp_wallets SET cash=cash+?,bank=bank-? WHERE gid=? AND uid=?",(betrag,betrag,str(interaction.guild.id),str(interaction.user.id)))
+    db.commit();wallet_log(interaction.guild,interaction.user.id,None,"Abhebung",betrag)
+    await interaction.response.send_message(f"{betrag:,} RLP$ wurden abgehoben.".replace(",","."),ephemeral=True)
+
+@bot.tree.command(name="ueberweisen",description="Ueberweist RP-Geld an ein anderes Mitglied")
+@app_commands.describe(empfaenger="Mitglied, das Geld erhalten soll",betrag="Betrag in RLP$",verwendungszweck="RP-Verwendungszweck")
+async def ueberweisen(interaction: discord.Interaction,empfaenger: discord.Member,betrag: app_commands.Range[int,1,1000000],verwendungszweck: str="Private Ueberweisung"):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    if empfaenger.bot or empfaenger.id==interaction.user.id:return await interaction.response.send_message("Du kannst nur an ein anderes Mitglied ueberweisen.",ephemeral=True)
+    _,bank,_=ensure_wallet(interaction.guild.id,interaction.user.id);ensure_wallet(interaction.guild.id,empfaenger.id)
+    if bank<betrag:return await interaction.response.send_message("Dein Bankguthaben reicht nicht aus.",ephemeral=True)
+    gid=str(interaction.guild.id);sender=str(interaction.user.id);receiver=str(empfaenger.id)
+    db.execute("UPDATE rp_wallets SET bank=bank-? WHERE gid=? AND uid=?",(betrag,gid,sender))
+    db.execute("UPDATE rp_wallets SET bank=bank+? WHERE gid=? AND uid=?",(betrag,gid,receiver))
+    db.commit();wallet_log(interaction.guild,interaction.user.id,empfaenger.id,"Ueberweisung",betrag,verwendungszweck)
+    await interaction.response.send_message(f"{betrag:,} RLP$ an {empfaenger.mention} ueberwiesen.".replace(",","."),ephemeral=True)
+    await send_security_log(interaction.guild,f"RP-Ueberweisung: {interaction.user.mention} an {empfaenger.mention}: {betrag:,} RLP$".replace(",","."))
+
+@bot.tree.command(name="gehalt",description="Beantragt dein RP-Berufsgehalt (alle 12 Stunden)")
+async def gehalt(interaction: discord.Interaction):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    role_map=configured_job_roles(interaction.guild)
+    active=[job_name for job_name,role in role_map.items() if role in interaction.user.roles]
+    if len(active)!=1:return await interaction.response.send_message("Du brauchst genau einen aktiven RP-Beruf. Nutze zuerst /job.",ephemeral=True)
+    job_name=active[0];amount=RP_SALARIES[job_name]
+    ensure_wallet(interaction.guild.id,interaction.user.id)
+    row=db.execute("SELECT last_salary FROM rp_wallets WHERE gid=? AND uid=?",(str(interaction.guild.id),str(interaction.user.id))).fetchone()
+    now=datetime.now(timezone.utc)
+    if row[0]:
+        remaining=43200-(now-datetime.fromisoformat(row[0])).total_seconds()
+        if remaining>0:return await interaction.response.send_message(f"Dein naechstes Gehalt ist in {int(remaining)//3600} Std. {(int(remaining)%3600)//60} Min. verfuegbar.",ephemeral=True)
+    db.execute("UPDATE rp_wallets SET bank=bank+?,last_salary=? WHERE gid=? AND uid=?",(amount,now.isoformat(),str(interaction.guild.id),str(interaction.user.id)))
+    db.commit();wallet_log(interaction.guild,interaction.user.id,None,"Gehaltszahlung",amount,job_name)
+    await interaction.response.send_message(f"Gehaltszahlung fuer {job_name}: {amount:,} RLP$ aufs Bankkonto.".replace(",","."),ephemeral=True)
+
+@bot.tree.command(name="rechnung",description="Stellt einem Mitglied eine RP-Rechnung")
+@app_commands.describe(empfaenger="Rechnungsempfaenger",betrag="Betrag in RLP$",grund="Rechnungsgrund")
+async def rechnung(interaction: discord.Interaction,empfaenger: discord.Member,betrag: app_commands.Range[int,1,1000000],grund: str):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    if empfaenger.bot or empfaenger.id==interaction.user.id or not grund.strip() or len(grund)>300:return await interaction.response.send_message("Bitte waehle ein anderes Mitglied und gib einen Grund mit maximal 300 Zeichen an.",ephemeral=True)
+    ensure_wallet(interaction.guild.id,empfaenger.id)
+    cur=db.execute("INSERT INTO rp_invoices(gid,issuer,debtor,amount,reason,created_at) VALUES(?,?,?,?,?,?)",(str(interaction.guild.id),str(interaction.user.id),str(empfaenger.id),betrag,grund.strip(),datetime.now(timezone.utc).isoformat()))
+    db.commit();invoice_id=cur.lastrowid
+    await interaction.response.send_message(f"RP-Rechnung #{invoice_id} ueber {betrag:,} RLP$ fuer {empfaenger.mention} erstellt.".replace(",","."),ephemeral=True)
+    try:await empfaenger.send(f"Du hast auf {interaction.guild.name} die RP-Rechnung #{invoice_id} ueber {betrag:,} RLP$ erhalten. Grund: {grund.strip()}. Bezahle sie mit /rechnung-bezahlen und der Rechnungs-ID.".replace(",","."))
+    except discord.HTTPException:pass
+
+@bot.tree.command(name="rechnung-bezahlen",description="Bezahlt eine offene RP-Rechnung vom Bankkonto")
+async def rechnung_bezahlen(interaction: discord.Interaction,rechnungs_id: app_commands.Range[int,1,2147483647]):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    row=db.execute("SELECT issuer,debtor,amount,status FROM rp_invoices WHERE id=? AND gid=?",(rechnungs_id,str(interaction.guild.id))).fetchone()
+    if not row or row[1]!=str(interaction.user.id):return await interaction.response.send_message("Rechnung nicht gefunden oder nicht fuer dich bestimmt.",ephemeral=True)
+    issuer,debtor,amount,status=row
+    if status!="offen":return await interaction.response.send_message("Diese Rechnung ist nicht mehr offen.",ephemeral=True)
+    ensure_wallet(interaction.guild.id,issuer);_,bank,_=ensure_wallet(interaction.guild.id,interaction.user.id)
+    if bank<amount:return await interaction.response.send_message("Dein Bankguthaben reicht nicht aus.",ephemeral=True)
+    gid=str(interaction.guild.id)
+    db.execute("UPDATE rp_wallets SET bank=bank-? WHERE gid=? AND uid=?",(amount,gid,debtor))
+    db.execute("UPDATE rp_wallets SET bank=bank+? WHERE gid=? AND uid=?",(amount,gid,issuer))
+    db.execute("UPDATE rp_invoices SET status='bezahlt',paid_at=? WHERE id=? AND gid=?",(datetime.now(timezone.utc).isoformat(),rechnungs_id,gid))
+    db.commit();wallet_log(interaction.guild,interaction.user.id,issuer,"Rechnung bezahlt",amount,f"Rechnung #{rechnungs_id}")
+    await interaction.response.send_message(f"Rechnung #{rechnungs_id} ueber {amount:,} RLP$ bezahlt.".replace(",","."),ephemeral=True)
+
+@bot.tree.command(name="geld-anpassen",description="Verwaltet das RP-Guthaben eines Mitglieds")
+@app_commands.checks.has_permissions(manage_guild=True)
+@app_commands.choices(kontoart=[app_commands.Choice(name="Bank",value="bank"),app_commands.Choice(name="Bargeld",value="cash")])
+async def geld_anpassen(interaction: discord.Interaction,mitglied: discord.Member,kontoart: app_commands.Choice[str],betrag: app_commands.Range[int,-1000000,1000000],grund: str):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    if mitglied.bot or betrag==0 or not grund.strip() or len(grund)>300:return await interaction.response.send_message("Bitte gib ein Mitglied, einen Betrag ungleich 0 und einen Grund an.",ephemeral=True)
+    ensure_wallet(interaction.guild.id,mitglied.id);column=kontoart.value
+    current=db.execute(f"SELECT {column} FROM rp_wallets WHERE gid=? AND uid=?",(str(interaction.guild.id),str(mitglied.id))).fetchone()[0]
+    updated=current+betrag
+    if updated<0 or updated>100000000:return await interaction.response.send_message("Das Ergebnis muss zwischen 0 und 100.000.000 RLP$ liegen.",ephemeral=True)
+    db.execute(f"UPDATE rp_wallets SET {column}=? WHERE gid=? AND uid=?",(updated,str(interaction.guild.id),str(mitglied.id)))
+    db.commit();wallet_log(interaction.guild,interaction.user.id,mitglied.id,"Admin-Geldanpassung",abs(betrag),f"{column}: {betrag}; {grund.strip()}")
+    await interaction.response.send_message(f"RP-Konto von {mitglied.mention} angepasst. Neuer Stand: {updated:,} RLP$.".replace(",","."),ephemeral=True)
+    await send_security_log(interaction.guild,f"RP-Geld angepasst: {mitglied.mention}, Admin {interaction.user.mention}, {betrag:+,} RLP$, Grund: {grund.strip()}".replace(",","."))
+
+@bot.tree.command(name="transaktionsverlauf",description="Zeigt deine letzten RP-Geldbewegungen")
+async def transaktionsverlauf(interaction: discord.Interaction):
+    if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
+    ensure_wallet(interaction.guild.id,interaction.user.id)
+    rows=db.execute("SELECT kind,amount,note,created_at FROM rp_transactions WHERE gid=? AND (actor=? OR target=?) ORDER BY id DESC LIMIT 10",(str(interaction.guild.id),str(interaction.user.id),str(interaction.user.id))).fetchall()
+    if not rows:return await interaction.response.send_message("Du hast noch keine RP-Transaktionen.",ephemeral=True)
+    embed=discord.Embed(title="Letzte RP-Transaktionen",color=discord.Color.gold())
+    for kind,amount,note,created in rows:
+        stamp=int(datetime.fromisoformat(created).timestamp())
+        embed.add_field(name=f"{kind} · {amount:,} RLP$".replace(",","."),value=f"{note or 'Kein Verwendungszweck'} · <t:{stamp}:R>",inline=False)
+    await interaction.response.send_message(embed=embed,ephemeral=True)
+
+
 # Start erst nach Definition aller Discord-Views und Commands
 threading.Thread(target=lambda: bot.run(TOKEN), daemon=True).start()
 serve(web, host="0.0.0.0", port=int(os.getenv("PORT", "10000")))
