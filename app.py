@@ -218,12 +218,12 @@ async def send_security_log(guild, text):
 @bot.event
 async def on_message_delete(message):
     if message.guild and not message.author.bot:
-        await send_security_log(message.guild, f"🗑️ **Nachricht gelöscht**\\nKanal: {message.channel.mention}\\nAutor: {message.author.mention} ({message.author.id})")
+        await send_security_log(message.guild, f"🗑️ **Nachricht gelöscht**\nKanal: {message.channel.mention}\nAutor: {message.author.mention} ({message.author.id})")
 
 @bot.event
 async def on_message_edit(before, after):
     if before.guild and not before.author.bot and before.content != after.content:
-        await send_security_log(before.guild, f"✏️ **Nachricht bearbeitet**\\nKanal: {before.channel.mention}\\nAutor: {before.author.mention} ({before.author.id})")
+        await send_security_log(before.guild, f"✏️ **Nachricht bearbeitet**\nKanal: {before.channel.mention}\nAutor: {before.author.mention} ({before.author.id})")
 
 @bot.event
 async def on_member_update(before, after):
@@ -233,19 +233,19 @@ async def on_member_update(before, after):
         details = []
         if added: details.append("Hinzugefügt: " + ", ".join(added[:8]))
         if removed: details.append("Entfernt: " + ", ".join(removed[:8]))
-        await send_security_log(after.guild, f"🛡️ **Rollenänderung**\\nMitglied: {after.mention} ({after.id})\\n" + ("\\n".join(details) or "Rollen geändert"))
+        await send_security_log(after.guild, f"🛡️ **Rollenänderung**\nMitglied: {after.mention} ({after.id})\n" + ("\n".join(details) or "Rollen geändert"))
 
 @bot.event
 async def on_guild_channel_update(before, after):
-    await send_security_log(after.guild, f"🧰 **Kanal geändert**\\nKanal: {after.mention} ({after.id})")
+    await send_security_log(after.guild, f"🧰 **Kanal geändert**\nKanal: {after.mention} ({after.id})")
 
 @bot.event
 async def on_guild_role_update(before, after):
-    await send_security_log(after.guild, f"🛡️ **Serverrolle geändert**\\nRolle: **{after.name}** ({after.id})")
+    await send_security_log(after.guild, f"🛡️ **Serverrolle geändert**\nRolle: **{after.name}** ({after.id})")
 
 @bot.event
 async def on_member_ban(guild, user):
-    await send_security_log(guild, f"⛔ **Mitglied gebannt**\\nNutzer: {user} ({user.id})")
+    await send_security_log(guild, f"⛔ **Mitglied gebannt**\nNutzer: {user} ({user.id})")
 
 @bot.tree.command(name="dienstnummer", description="RP-Beruf auswählen und Dienstnummer erhalten")
 @app_commands.describe(beruf="Wähle deinen RP-Beruf")
@@ -278,8 +278,8 @@ async def dienstnummer(i: discord.Interaction, beruf: app_commands.Choice[str]):
     number = f"{prefix}-{highest+1:04d}"
     db.execute("INSERT OR REPLACE INTO service_numbers VALUES(?,?,?,?,?)", (str(i.guild.id), str(i.user.id), beruf.value, number, datetime.now(timezone.utc).isoformat()))
     db.commit()
-    await i.response.send_message(f"Deine RP-Dienstnummer: **{number}**\\nBeruf: **{beruf.value}**", ephemeral=True)
-    await send_security_log(i.guild, f"🪪 **Dienstnummer vergeben**\\nMitglied: {i.user.mention}\\nBeruf: {beruf.value}\\nNummer: **{number}**")
+    await i.response.send_message(f"Deine RP-Dienstnummer: **{number}**\nBeruf: **{beruf.value}**", ephemeral=True)
+    await send_security_log(i.guild, f"🪪 **Dienstnummer vergeben**\nMitglied: {i.user.mention}\nBeruf: {beruf.value}\nNummer: **{number}**")
 
 
 # Bewerbungs-Tickets und zusätzliche Moderationsbefehle
@@ -1085,7 +1085,7 @@ async def grundstuecke(interaction: discord.Interaction):
     for key, (name, price) in RP_PLOTS.items():
         row = db.execute("SELECT owner_id FROM rp_properties WHERE gid=? AND plot_key=?", (str(interaction.guild.id), key)).fetchone()
         status = f"Verkauft an <@{row[0]}>" if row else "Frei"
-        embed.add_field(name=name, value=f"Preis: **{price:,} RLP$**\\nStatus: {status}".replace(",", "."), inline=False)
+        embed.add_field(name=name, value=f"Preis: **{price:,} RLP$**\nStatus: {status}".replace(",", "."), inline=False)
     await interaction.response.send_message(embed=embed, ephemeral=True)
 
 @bot.tree.command(name="grundstueck-kaufen", description="Kauft ein freies RP-Grundstueck")
@@ -1127,7 +1127,7 @@ async def meine_grundstuecke(interaction: discord.Interaction):
     if not rows:
         return await interaction.response.send_message("Du besitzt noch kein Grundstueck. Nutze /grundstuecke fuer freie Plaetze.", ephemeral=True)
     names = [f"**{RP_PLOTS[key][0]}** - {RP_PLOTS[key][1]:,} RLP$".replace(",", ".") for (key,) in rows if key in RP_PLOTS]
-    await interaction.response.send_message("Deine Grundstuecke:\\n" + "\\n".join(names), ephemeral=True)
+    await interaction.response.send_message("Deine Grundstuecke:\n" + "\n".join(names), ephemeral=True)
 
 @bot.tree.command(name="konto",description="Zeigt dein RP-Bargeld und Bankguthaben")
 async def konto(interaction: discord.Interaction):
@@ -1172,7 +1172,7 @@ async def auszahlung(interaction: discord.Interaction, betrag: app_commands.Rang
     request_id = cur.lastrowid
     wallet_log(interaction.guild, interaction.user.id, None, "Roblox-Auszahlung beantragt", betrag, f"Antrag #{request_id}")
     ping = support.mention if support else f"<@{interaction.guild.owner_id}>"
-    await interaction.channel.send(f"{ping} **Roblox-Auszahlung #{request_id}**\\nMitglied: {interaction.user.mention}\\nBetrag: **{betrag:,} RLP$**\\nStatus: **Offen**\\nBitte im Roblox-Spiel auszahlen und danach /auszahlung-erledigt mit Antrags-ID {request_id} nutzen.".replace(",", "."))
+    await interaction.channel.send(f"{ping} **Roblox-Auszahlung #{request_id}**\nMitglied: {interaction.user.mention}\nBetrag: **{betrag:,} RLP$**\nStatus: **Offen**\nBitte im Roblox-Spiel auszahlen und danach /auszahlung-erledigt mit Antrags-ID {request_id} nutzen.".replace(",", "."))
     await interaction.response.send_message(f"Dein Antrag #{request_id} ueber {betrag:,} RLP$ wurde erstellt. Das Geld wurde bis zur Bearbeitung von deinem Bankkonto reserviert.".replace(",", "."), ephemeral=True)
 
 @bot.tree.command(name="auszahlung-erledigt",description="Bestaetigt eine manuell ausgezahlte Roblox-RP-Auszahlung")
