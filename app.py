@@ -265,8 +265,8 @@ async def dienstnummer(i: discord.Interaction, beruf: app_commands.Choice[str]):
     if not assigned_role or assigned_role not in i.user.roles:
         return await i.response.send_message("Du musst zuerst mit /job diesen Beruf auswaehlen und die passende Rolle besitzen.", ephemeral=True)
     existing = db.execute("SELECT job,number FROM service_numbers WHERE gid=? AND uid=?", (str(i.guild.id), str(i.user.id))).fetchone()
-    if existing:
-        return await i.response.send_message(f"Du hast bereits **{existing[1]}** ({existing[0]}). Wende dich an die Verwaltung, wenn du den Beruf wechseln musst.", ephemeral=True)
+    if existing and existing[0] == beruf.value:
+        return await i.response.send_message(f"Deine Dienstnummer fuer **{beruf.value}** lautet bereits **{existing[1]}**.", ephemeral=True)
     prefixes = {"Polizei":"POL", "Feuerwehr":"FW", "Rettungsdienst":"RD", "ADAC":"ADAC", "Verwaltung":"V", "Zivilisten":"ZIV", "Justiz":"JUS", "Mechaniker":"MECH"}
     prefix = prefixes[beruf.value]
     rows = db.execute("SELECT number FROM service_numbers WHERE gid=? AND job=?", (str(i.guild.id), beruf.value)).fetchall()
@@ -275,7 +275,7 @@ async def dienstnummer(i: discord.Interaction, beruf: app_commands.Choice[str]):
         try: highest = max(highest, int(row[0].split("-")[-1]))
         except (ValueError, IndexError): pass
     number = f"{prefix}-{highest+1:04d}"
-    db.execute("INSERT INTO service_numbers VALUES(?,?,?,?,?)", (str(i.guild.id), str(i.user.id), beruf.value, number, datetime.now(timezone.utc).isoformat()))
+    db.execute("INSERT OR REPLACE INTO service_numbers VALUES(?,?,?,?,?)", (str(i.guild.id), str(i.user.id), beruf.value, number, datetime.now(timezone.utc).isoformat()))
     db.commit()
     await i.response.send_message(f"Deine RP-Dienstnummer: **{number}**\\nBeruf: **{beruf.value}**", ephemeral=True)
     await send_security_log(i.guild, f"🪪 **Dienstnummer vergeben**\\nMitglied: {i.user.mention}\\nBeruf: {beruf.value}\\nNummer: **{number}**")
