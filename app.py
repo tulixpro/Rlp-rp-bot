@@ -268,7 +268,7 @@ async def dienstnummer(i: discord.Interaction, beruf: app_commands.Choice[str]):
     existing = db.execute("SELECT job,number FROM service_numbers WHERE gid=? AND uid=?", (str(i.guild.id), str(i.user.id))).fetchone()
     if existing and existing[0] == beruf.value:
         return await i.response.send_message(f"Deine Dienstnummer fuer **{beruf.value}** lautet bereits **{existing[1]}**.", ephemeral=True)
-    prefixes = {"Polizei":"POL", "Feuerwehr":"FW", "Rettungsdienst":"RD", "ADAC":"ADAC", "Verwaltung":"V", "Zivilisten":"ZIV", "Justiz":"JUS", "Mechaniker":"MECH"}
+    prefixes = {"Polizei":"POL", "Feuerwehr":"FW", "Rettungsdienst":"RD", "ADAC":"ADAC", "Verwaltung":"V", "Crime":"CRIME", "Justiz":"JUS", "Mechaniker":"MECH"}
     prefix = prefixes[beruf.value]
     rows = db.execute("SELECT number FROM service_numbers WHERE gid=? AND job=?", (str(i.guild.id), beruf.value)).fetchall()
     highest = 0
@@ -1027,7 +1027,7 @@ async def job_info(interaction: discord.Interaction):
 
 
 # Virtuelles RP-Wirtschaftssystem (ausschliesslich Spielgeld)
-db.execute("""CREATE TABLE IF NOT EXISTS rp_wallets(gid TEXT NOT NULL,uid TEXT NOT NULL,cash INTEGER NOT NULL DEFAULT 500,bank INTEGER NOT NULL DEFAULT 1500,last_salary TEXT,PRIMARY KEY(gid,uid))""")
+db.execute("""CREATE TABLE IF NOT EXISTS rp_wallets(gid TEXT NOT NULL,uid TEXT NOT NULL,cash INTEGER NOT NULL DEFAULT 1000,bank INTEGER NOT NULL DEFAULT 0,last_salary TEXT,PRIMARY KEY(gid,uid))""")
 db.execute("""CREATE TABLE IF NOT EXISTS rp_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,actor TEXT NOT NULL,target TEXT,kind TEXT NOT NULL,amount INTEGER NOT NULL,note TEXT,created_at TEXT NOT NULL)""")
 db.execute("""CREATE TABLE IF NOT EXISTS rp_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,issuer TEXT NOT NULL,debtor TEXT NOT NULL,amount INTEGER NOT NULL,reason TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'offen',created_at TEXT NOT NULL,paid_at TEXT)""")
 db.execute("""CREATE TABLE IF NOT EXISTS rp_payout_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,uid TEXT NOT NULL,amount INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'offen',created_at TEXT NOT NULL,completed_at TEXT)""")
@@ -1087,7 +1087,7 @@ async def auszahlung(interaction: discord.Interaction, betrag: app_commands.Rang
     db.commit()
     request_id = cur.lastrowid
     wallet_log(interaction.guild, interaction.user.id, None, "Roblox-Auszahlung beantragt", betrag, f"Antrag #{request_id}")
-    ping = support.mention if support else "@here"
+    ping = support.mention if support else f"<@{interaction.guild.owner_id}>"
     await interaction.channel.send(f"{ping} **Roblox-Auszahlung #{request_id}**\\nMitglied: {interaction.user.mention}\\nBetrag: **{betrag:,} RLP$**\\nStatus: **Offen**\\nBitte im Roblox-Spiel auszahlen und danach /auszahlung-erledigt mit Antrags-ID {request_id} nutzen.".replace(",", "."))
     await interaction.response.send_message(f"Dein Antrag #{request_id} ueber {betrag:,} RLP$ wurde erstellt. Das Geld wurde bis zur Bearbeitung von deinem Bankkonto reserviert.".replace(",", "."), ephemeral=True)
 
