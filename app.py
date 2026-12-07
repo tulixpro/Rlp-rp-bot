@@ -182,7 +182,7 @@ def dashboard():
 @web.post("/save")
 def save():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
- for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel","job_role_polizei","job_role_feuerwehr","job_role_rettungsdienst","job_role_adac","job_role_verwaltung","job_role_zivilisten","job_role_justiz","job_role_mechaniker"]:put(k,request.form.get(k,""))
+ for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel","job_role_polizei","job_role_feuerwehr","job_role_rettungsdienst","job_role_adac","job_role_verwaltung","job_role_crime","job_role_justiz","job_role_mechaniker"]:put(k,request.form.get(k,""))
  put("welcome_text",request.form.get("welcome_text","")[:500])
  return redirect("/dashboard")
 @web.post("/announce")
