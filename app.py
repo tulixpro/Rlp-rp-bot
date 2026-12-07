@@ -1055,6 +1055,7 @@ db.execute("""CREATE TABLE IF NOT EXISTS rp_wallets(gid TEXT NOT NULL,uid TEXT N
 db.execute("""CREATE TABLE IF NOT EXISTS rp_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,actor TEXT NOT NULL,target TEXT,kind TEXT NOT NULL,amount INTEGER NOT NULL,note TEXT,created_at TEXT NOT NULL)""")
 db.execute("""CREATE TABLE IF NOT EXISTS rp_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,issuer TEXT NOT NULL,debtor TEXT NOT NULL,amount INTEGER NOT NULL,reason TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'offen',created_at TEXT NOT NULL,paid_at TEXT)""")
 db.execute("""CREATE TABLE IF NOT EXISTS rp_payout_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,uid TEXT NOT NULL,amount INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'offen',created_at TEXT NOT NULL,completed_at TEXT)""")
+db.execute("""CREATE TABLE IF NOT EXISTS rp_properties(gid TEXT NOT NULL,plot_key TEXT NOT NULL,owner_id TEXT NOT NULL,purchased_at TEXT NOT NULL,PRIMARY KEY(gid,plot_key))""")
 db.commit()
 
 RP_SALARIES={job:500 for job in ["Polizei","Feuerwehr","Rettungsdienst","ADAC","Verwaltung","Crime","Justiz","Mechaniker"]}
@@ -1068,6 +1069,65 @@ def wallet_log(guild,actor,target,kind,amount,note=""):
     db.execute("INSERT INTO rp_transactions(gid,actor,target,kind,amount,note,created_at) VALUES(?,?,?,?,?,?,?)",
                (str(guild.id),str(actor),str(target) if target else None,kind,int(amount),note[:300],datetime.now(timezone.utc).isoformat()))
     db.commit()
+
+RP_PLOTS = {
+    "bauplatz_a1": ("Wohngebiet A1", 2500),
+    "bauplatz_a2": ("Wohngebiet A2", 3500),
+    "bauplatz_b1": ("Wohngebiet B1", 5000),
+    "gewerbe_c1": ("Gewerbeflaeche C1", 8000),
+}
+
+@bot.tree.command(name="grundstuecke", description="Zeigt verfuegbare RP-Grundstuecke und Preise")
+async def grundstuecke(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.", ephemeral=True)
+    embed = discord.Embed(title="Grundstuecksmarkt", description="Kaufe ein Grundstueck mit /grundstueck-kaufen. Bezahlt wird vom Bankkonto.", color=discord.Color.green())
+    for key, (name, price) in RP_PLOTS.items():
+        row = db.execute("SELECT owner_id FROM rp_properties WHERE gid=? AND plot_key=?", (str(interaction.guild.id), key)).fetchone()
+        status = f"Verkauft an <@{row[0]}>" if row else "Frei"
+        embed.add_field(name=name, value=f"Preis: **{price:,} RLP$**\\nStatus: {status}".replace(",", "."), inline=False)
+    await interaction.response.send_message(embed=embed, ephemeral=True)
+
+@bot.tree.command(name="grundstueck-kaufen", description="Kauft ein freies RP-Grundstueck")
+@app_commands.choices(grundstueck=[
+    app_commands.Choice(name="Wohngebiet A1 - 2.500 RLP$", value="bauplatz_a1"),
+    app_commands.Choice(name="Wohngebiet A2 - 3.500 RLP$", value="bauplatz_a2"),
+    app_commands.Choice(name="Wohngebiet B1 - 5.000 RLP$", value="bauplatz_b1"),
+    app_commands.Choice(name="Gewerbeflaeche C1 - 8.000 RLP$", value="gewerbe_c1"),
+])
+async def grundstueck_kaufen(interaction: discord.Interaction, grundstueck: app_commands.Choice[str]):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.", ephemeral=True)
+    name, price = RP_PLOTS[grundstueck.value]
+    ensure_wallet(interaction.guild.id, interaction.user.id)
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        owned = db.execute("SELECT owner_id FROM rp_properties WHERE gid=? AND plot_key=?", (str(interaction.guild.id), grundstueck.value)).fetchone()
+        wallet = db.execute("SELECT bank FROM rp_wallets WHERE gid=? AND uid=?", (str(interaction.guild.id), str(interaction.user.id))).fetchone()
+        if owned:
+            db.rollback()
+            return await interaction.response.send_message("Dieses Grundstueck ist bereits verkauft.", ephemeral=True)
+        if not wallet or wallet[0] < price:
+            db.rollback()
+            return await interaction.response.send_message(f"Du brauchst {price:,} RLP$ auf deinem Bankkonto. Zahle Bargeld zuerst mit /einzahlen ein.".replace(",", "."), ephemeral=True)
+        db.execute("UPDATE rp_wallets SET bank=bank-? WHERE gid=? AND uid=?", (price, str(interaction.guild.id), str(interaction.user.id)))
+        db.execute("INSERT INTO rp_properties(gid,plot_key,owner_id,purchased_at) VALUES(?,?,?,?)", (str(interaction.guild.id), grundstueck.value, str(interaction.user.id), datetime.now(timezone.utc).isoformat()))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+    wallet_log(interaction.guild, interaction.user.id, None, "Grundstueck gekauft", price, name)
+    await interaction.response.send_message(f"Glueckwunsch! **{name}** gehoert jetzt dir. Bezahlt: {price:,} RLP$ vom Bankkonto.".replace(",", "."), ephemeral=True)
+
+@bot.tree.command(name="meine-grundstuecke", description="Zeigt deine gekauften RP-Grundstuecke")
+async def meine_grundstuecke(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.", ephemeral=True)
+    rows = db.execute("SELECT plot_key FROM rp_properties WHERE gid=? AND owner_id=? ORDER BY purchased_at", (str(interaction.guild.id), str(interaction.user.id))).fetchall()
+    if not rows:
+        return await interaction.response.send_message("Du besitzt noch kein Grundstueck. Nutze /grundstuecke fuer freie Plaetze.", ephemeral=True)
+    names = [f"**{RP_PLOTS[key][0]}** - {RP_PLOTS[key][1]:,} RLP$".replace(",", ".") for (key,) in rows if key in RP_PLOTS]
+    await interaction.response.send_message("Deine Grundstuecke:\\n" + "\\n".join(names), ephemeral=True)
 
 @bot.tree.command(name="konto",description="Zeigt dein RP-Bargeld und Bankguthaben")
 async def konto(interaction: discord.Interaction):
