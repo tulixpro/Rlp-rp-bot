@@ -177,11 +177,11 @@ def login():
 @web.get("/dashboard")
 def dashboard():
  if not session.get("admin"):return redirect("/")
- keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
+ keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel","job_role_polizei","job_role_feuerwehr","job_role_rettungsdienst","job_role_adac","job_role_verwaltung","job_role_zivilisten","job_role_justiz","job_role_mechaniker"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
 @web.post("/save")
 def save():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
- for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel"]:put(k,request.form.get(k,""))
+ for k in ["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel","job_role_polizei","job_role_feuerwehr","job_role_rettungsdienst","job_role_adac","job_role_verwaltung","job_role_zivilisten","job_role_justiz","job_role_mechaniker"]:put(k,request.form.get(k,""))
  put("welcome_text",request.form.get("welcome_text","")[:500])
  return redirect("/dashboard")
 @web.post("/announce")
@@ -939,6 +939,83 @@ async def wuerfel(interaction: discord.Interaction):
     result = secrets.randbelow(6) + 1
     await interaction.response.send_message(f"🎲 {interaction.user.mention} würfelt eine **{result}**!")
 
+
+# Job-System: ein RP-Beruf pro Mitglied; Rollen steuern den Zugriff auf Abteilungskanaele.
+JOB_ROLES = {
+    "Polizei": "job_role_polizei",
+    "Feuerwehr": "job_role_feuerwehr",
+    "Rettungsdienst": "job_role_rettungsdienst",
+    "ADAC": "job_role_adac",
+    "Verwaltung": "job_role_verwaltung",
+    "Zivilisten": "job_role_zivilisten",
+    "Justiz": "job_role_justiz",
+    "Mechaniker": "job_role_mechaniker",
+}
+
+def configured_job_roles(guild):
+    found = {}
+    for job_name, setting in JOB_ROLES.items():
+        raw = cfg(setting)
+        role = guild.get_role(int(raw)) if raw and raw.isdigit() else None
+        if role:
+            found[job_name] = role
+    return found
+
+@bot.tree.command(name="job", description="Waehle deinen RP-Beruf und erhalte die passende Rolle")
+@app_commands.choices(beruf=[
+    app_commands.Choice(name="Polizei", value="Polizei"),
+    app_commands.Choice(name="Feuerwehr", value="Feuerwehr"),
+    app_commands.Choice(name="Rettungsdienst", value="Rettungsdienst"),
+    app_commands.Choice(name="ADAC", value="ADAC"),
+    app_commands.Choice(name="Verwaltung", value="Verwaltung"),
+    app_commands.Choice(name="Zivilisten", value="Zivilisten"),
+    app_commands.Choice(name="Justiz", value="Justiz"),
+    app_commands.Choice(name="Mechaniker", value="Mechaniker"),
+])
+async def job_waehlen(interaction: discord.Interaction, beruf: app_commands.Choice[str]):
+    if not interaction.guild:
+        return await interaction.response.send_message("Dieser Befehl funktioniert nur auf einem Server.", ephemeral=True)
+    roles = configured_job_roles(interaction.guild)
+    selected = roles.get(beruf.value)
+    if not selected:
+        return await interaction.response.send_message(f"Die Rolle fuer **{beruf.value}** ist noch nicht im Dashboard eingerichtet.", ephemeral=True)
+    current = [role for role in roles.values() if role in interaction.user.roles]
+    if current:
+        return await interaction.response.send_message(f"Du hast bereits den Job **{current[0].name}**. Beende ihn zuerst mit `/job-kuendigen`.", ephemeral=True)
+    if selected >= interaction.guild.me.top_role:
+        return await interaction.response.send_message("Die Job-Rolle muss unter der hoechsten Bot-Rolle stehen.", ephemeral=True)
+    try:
+        await interaction.user.add_roles(selected, reason=f"RP-Job gewaehlt: {beruf.value}")
+    except discord.Forbidden:
+        return await interaction.response.send_message("Mir fehlt Rollen verwalten oder meine Bot-Rolle steht zu niedrig.", ephemeral=True)
+    await interaction.response.send_message(f"Du bist jetzt **{beruf.value}**! Deine Job-Rolle wurde vergeben.", ephemeral=True)
+    await send_security_log(interaction.guild, f"RP-Job gewaehlt: {interaction.user.mention} – {beruf.value}")
+
+@bot.tree.command(name="job-kuendigen", description="Beendet deinen aktuellen RP-Beruf")
+async def job_kuendigen(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Dieser Befehl funktioniert nur auf einem Server.", ephemeral=True)
+    roles = configured_job_roles(interaction.guild)
+    current = [role for role in roles.values() if role in interaction.user.roles]
+    if not current:
+        return await interaction.response.send_message("Du hast aktuell keinen RP-Job.", ephemeral=True)
+    if any(role >= interaction.guild.me.top_role for role in current):
+        return await interaction.response.send_message("Eine Job-Rolle steht ueber meiner Bot-Rolle. Bitte korrigiere die Rollenreihenfolge.", ephemeral=True)
+    try:
+        await interaction.user.remove_roles(*current, reason="RP-Job beendet")
+    except discord.Forbidden:
+        return await interaction.response.send_message("Mir fehlt Rollen verwalten oder meine Bot-Rolle steht zu niedrig.", ephemeral=True)
+    names = ", ".join(role.name for role in current)
+    await interaction.response.send_message(f"Dein RP-Job **{names}** wurde beendet und die Job-Rolle entfernt.", ephemeral=True)
+    await send_security_log(interaction.guild, f"RP-Job beendet: {interaction.user.mention} – {names}")
+
+@bot.tree.command(name="job-info", description="Zeigt deinen aktuellen RP-Beruf")
+async def job_info(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Dieser Befehl funktioniert nur auf einem Server.", ephemeral=True)
+    roles = configured_job_roles(interaction.guild)
+    current = [role.name for role in roles.values() if role in interaction.user.roles]
+    await interaction.response.send_message("Dein aktueller RP-Job: **" + (", ".join(current) if current else "Keiner") + "**", ephemeral=True)
 
 # Start erst nach Definition aller Discord-Views und Commands
 threading.Thread(target=lambda: bot.run(TOKEN), daemon=True).start()
