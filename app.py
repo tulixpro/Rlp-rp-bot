@@ -75,6 +75,7 @@ async def on_ready():
  if not getattr(bot,"synced",False): await bot.tree.sync(); bot.synced=True
  print("Bot online",bot.user)
  if not status_update.is_running(): status_update.start()
+ if not lunar_watch_update.is_running() and PLACE and db.execute("SELECT 1 FROM lunar_watch_messages LIMIT 1").fetchone(): lunar_watch_update.start()
 @tasks.loop(minutes=2)
 async def status_update():
  ch=bot.get_channel(int(cfg("status_channel") or 0)) if cfg("status_channel") else None
@@ -83,6 +84,86 @@ async def status_update():
    state,players=await game_info(); name="🎮 Roblox: "+state+" | "+str(players)+" Spieler"
    if ch.name!=name[:95]:await ch.edit(name=name[:95])
   except Exception as error:print("Statusfehler",error)
+# Automatische Roblox-Serverueberwachung fuer LunarRP
+db.execute("CREATE TABLE IF NOT EXISTS lunar_watch_messages(gid TEXT PRIMARY KEY, channel_id TEXT NOT NULL, message_id TEXT NOT NULL)")
+db.commit()
+
+async def fetch_public_servers():
+    if not PLACE:
+        return []
+    url = f"https://games.roblox.com/v1/games/{PLACE}/servers/Public?sortOrder=Asc&limit=10"
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url) as response:
+            if response.status != 200:
+                return []
+            payload = await response.json()
+    return payload.get("data", [])
+
+def lunar_status_embed(servers):
+    total = sum(int(server.get("playing", 0)) for server in servers)
+    capacity = sum(int(server.get("maxPlayers", 0)) for server in servers)
+    embed = discord.Embed(
+        title="🌙 LunarRP – Ingame-Server",
+        description=f"**Öffentliche Server gefunden:** {len(servers)}\n**Spieler in den angezeigten Servern:** {total}/{capacity}",
+        color=discord.Color.blurple(),
+        timestamp=datetime.now(timezone.utc)
+    )
+    if not servers:
+        embed.add_field(name="Status", value="Keine öffentlichen Serverdaten verfügbar. Prüfe die ROBLOX_PLACE_ID und die Roblox-Schnittstelle.", inline=False)
+    for index, server in enumerate(servers[:10], 1):
+        playing = int(server.get("playing", 0))
+        maximum = int(server.get("maxPlayers", 0))
+        embed.add_field(
+            name=f"Server {index} · {'🟢' if playing else '⚪'}",
+            value=f"**Spieler:** {playing}/{maximum}\n**Server-ID:** `{str(server.get('id', 'unbekannt'))[:32]}`",
+            inline=True
+        )
+    embed.set_footer(text="Automatische Aktualisierung alle 2 Minuten · Öffentliche Roblox-Daten")
+    return embed
+
+@tasks.loop(minutes=2)
+async def lunar_watch_update():
+    if not PLACE:
+        return
+    try:
+        servers = await fetch_public_servers()
+        embed = lunar_status_embed(servers)
+        rows = db.execute("SELECT gid,channel_id,message_id FROM lunar_watch_messages").fetchall()
+        for gid, channel_id, message_id in rows:
+            channel = bot.get_channel(int(channel_id))
+            if channel is None:
+                continue
+            try:
+                message = await channel.fetch_message(int(message_id))
+                await message.edit(embed=embed)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as error:
+                print("LunarRP Statusnachricht konnte nicht aktualisiert werden:", repr(error))
+    except Exception as error:
+        print("LunarRP Überwachungsfehler:", repr(error))
+
+@bot.tree.command(name="lunar-server-setup", description="Erstellt die automatische LunarRP-Serveranzeige")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def lunar_server_setup(interaction: discord.Interaction):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Discord-Server verfügbar.", ephemeral=True)
+    if not PLACE:
+        return await interaction.response.send_message("Die Roblox Place-ID fehlt. Bitte ROBLOX_PLACE_ID im Hosting eintragen.", ephemeral=True)
+    await interaction.response.defer(ephemeral=True)
+    try:
+        channel = discord.utils.get(interaction.guild.text_channels, name="lunar-ingame-status")
+        if channel is None:
+            channel = await interaction.guild.create_text_channel("lunar-ingame-status", reason="LunarRP Serverstatus")
+        servers = await fetch_public_servers()
+        message = await channel.send(embed=lunar_status_embed(servers))
+        db.execute("INSERT OR REPLACE INTO lunar_watch_messages VALUES(?,?,?)",
+                   (str(interaction.guild.id), str(channel.id), str(message.id)))
+        db.commit()
+        if not lunar_watch_update.is_running():
+            lunar_watch_update.start()
+        await interaction.followup.send(f"Fertig! Die automatische Serveranzeige ist in {channel.mention}. Sie wird alle 2 Minuten aktualisiert.", ephemeral=True)
+    except discord.Forbidden:
+        await interaction.followup.send("Mir fehlen die Rechte zum Erstellen eines Kanals oder zum Senden von Nachrichten.", ephemeral=True)
+
 @bot.event
 async def on_message(m):
  if m.author.bot:return
