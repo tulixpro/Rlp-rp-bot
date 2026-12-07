@@ -1,5 +1,5 @@
-import os, threading, asyncio, sqlite3, secrets, re
-from datetime import datetime, timezone
+import os, threading, asyncio, sqlite3, secrets, re, time
+from datetime import datetime, timezone, timedelta
 import discord, aiohttp
 from discord.ext import commands, tasks
 from discord import app_commands
@@ -178,6 +178,25 @@ async def on_message(m):
     print("Bot-Schutz Bann fehlgeschlagen:", repr(error))
    return
  if m.author.bot:return
+ if m.guild and cfg("anticheat_enabled_" + str(m.guild.id)) == "1" and isinstance(m.author, discord.Member):
+  if not (m.author.guild_permissions.administrator or m.author.guild_permissions.manage_messages or m.author.guild_permissions.moderate_members):
+   now = time.monotonic()
+   key = (m.guild.id, m.author.id)
+   recent = [stamp for stamp in anticheat_messages.get(key, []) if now - stamp < 8]
+   recent.append(now)
+   anticheat_messages[key] = recent
+   reason = "Spam: mehr als 5 Nachrichten in 8 Sekunden" if len(recent) >= 6 else ("Mention-Spam: mindestens 6 Erwähnungen" if len(m.mentions) >= 6 else "")
+   if reason:
+    try:
+     await m.delete()
+     await m.author.timeout(datetime.now(timezone.utc) + timedelta(minutes=5), reason="RLP RP Anti-Spam: " + reason)
+     await send_security_log(m.guild, f"🛡️ **Anti-Spam ausgelöst**\\nMitglied: {m.author.mention}\\nKanal: {m.channel.mention}\\nGrund: {reason}\\nMaßnahme: Nachricht gelöscht, 5 Minuten Timeout.")
+    except discord.Forbidden:
+     print("Anti-Spam: Fehlende Rechte zum Löschen oder Timeout.")
+    except discord.HTTPException as error:
+     print("Anti-Spam Fehler:", repr(error))
+    anticheat_messages.pop(key, None)
+    return
  if cfg("counting_channel") and m.channel.id==int(cfg("counting_channel")) and m.content.strip().isdigit():
   number=int(m.content.strip()); row=db.execute("SELECT n,last,best FROM counts WHERE gid=?",(str(m.guild.id),)).fetchone()
   current,last,best=(row[0],row[1],row[2]) if row else (0,"",0)
@@ -204,6 +223,36 @@ async def bot_schutz_setup(interaction: discord.Interaction):
   await interaction.followup.send(f"Fertig! Der Bot-Schutz ist in {channel.mention} aktiv.", ephemeral=True)
  except discord.Forbidden:
   await interaction.followup.send("Mir fehlen Rechte zum Erstellen des Kanals oder Senden von Nachrichten.", ephemeral=True)
+
+anticheat_messages = {}
+
+@bot.tree.command(name="anticheat-setup", description="Aktiviert den Anti-Spam-Schutz für diesen Discord-Server")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def anticheat_setup(interaction: discord.Interaction):
+ if not interaction.guild:
+  return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
+ me = interaction.guild.me
+ if not me or not me.guild_permissions.manage_messages or not me.guild_permissions.moderate_members:
+  return await interaction.response.send_message("Ich brauche die Rechte Nachrichten verwalten und Mitglieder moderieren (Timeout).", ephemeral=True)
+ await interaction.response.defer(ephemeral=True)
+ try:
+  channel = discord.utils.get(interaction.guild.text_channels, name="rlp-sicherheitslog")
+  if channel is None:
+   channel = await interaction.guild.create_text_channel("rlp-sicherheitslog", reason="RLP RP Anti-Spam Sicherheitsprotokoll")
+  put("security_log_channel", str(channel.id))
+  put("anticheat_enabled_" + str(interaction.guild.id), "1")
+  await channel.send("🛡️ **RLP RP Anti-Spam ist aktiv.** Hier werden erkannte Spam-Maßnahmen protokolliert.")
+  await interaction.followup.send("Anti-Spam aktiviert! Mehr als 5 Nachrichten in 8 Sekunden oder mindestens 6 Erwähnungen lösen das Löschen der Nachricht und einen 5-Minuten-Timeout aus. Admins und Moderatoren sind ausgenommen.", ephemeral=True)
+ except discord.Forbidden:
+  await interaction.followup.send("Mir fehlen Rechte zum Erstellen des Sicherheitskanals.", ephemeral=True)
+
+@bot.tree.command(name="anticheat-aus", description="Deaktiviert den automatischen Anti-Spam-Schutz")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def anticheat_aus(interaction: discord.Interaction):
+ if not interaction.guild:
+  return await interaction.response.send_message("Nur auf einem Server verfügbar.", ephemeral=True)
+ put("anticheat_enabled_" + str(interaction.guild.id), "0")
+ await interaction.response.send_message("Anti-Spam wurde deaktiviert. Der Sicherheitskanal bleibt unverändert.", ephemeral=True)
 
 @bot.event
 async def on_member_join(m):
