@@ -177,7 +177,7 @@ def login():
 @web.get("/dashboard")
 def dashboard():
  if not session.get("admin"):return redirect("/")
- keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel","job_role_polizei","job_role_feuerwehr","job_role_rettungsdienst","job_role_adac","job_role_verwaltung","job_role_zivilisten","job_role_justiz","job_role_mechaniker"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
+ keys=["verified_role","support_role","ticket_category","welcome_channel","counting_channel","status_channel","announcement_channel","ai_channel","security_log_channel","duty_log_channel","job_role_polizei","job_role_feuerwehr","job_role_rettungsdienst","job_role_adac","job_role_verwaltung","job_role_crime","job_role_justiz","job_role_mechaniker"];values={k:cfg(k) for k in keys};values["welcome_text"]=cfg("welcome_text");return render_template_string(PAGE,keys=keys,values=values,csrf=session["csrf"])
 @web.post("/save")
 def save():
  if not session.get("admin") or request.form.get("csrf")!=session.get("csrf"):return "Forbidden",403
@@ -254,7 +254,7 @@ async def on_member_ban(guild, user):
     app_commands.Choice(name="Rettungsdienst", value="Rettungsdienst"),
     app_commands.Choice(name="ADAC", value="ADAC"),
     app_commands.Choice(name="Verwaltung", value="Verwaltung"),
-    app_commands.Choice(name="Zivilisten", value="Zivilisten"),
+    app_commands.Choice(name="Crime", value="Crime"),
     app_commands.Choice(name="Justiz", value="Justiz"),
     app_commands.Choice(name="Mechaniker", value="Mechaniker")
 ])
@@ -954,7 +954,7 @@ JOB_ROLES = {
     "Rettungsdienst": "job_role_rettungsdienst",
     "ADAC": "job_role_adac",
     "Verwaltung": "job_role_verwaltung",
-    "Zivilisten": "job_role_zivilisten",
+    "Crime": "job_role_crime",
     "Justiz": "job_role_justiz",
     "Mechaniker": "job_role_mechaniker",
 }
@@ -1029,12 +1029,13 @@ async def job_info(interaction: discord.Interaction):
 db.execute("""CREATE TABLE IF NOT EXISTS rp_wallets(gid TEXT NOT NULL,uid TEXT NOT NULL,cash INTEGER NOT NULL DEFAULT 500,bank INTEGER NOT NULL DEFAULT 1500,last_salary TEXT,PRIMARY KEY(gid,uid))""")
 db.execute("""CREATE TABLE IF NOT EXISTS rp_transactions(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,actor TEXT NOT NULL,target TEXT,kind TEXT NOT NULL,amount INTEGER NOT NULL,note TEXT,created_at TEXT NOT NULL)""")
 db.execute("""CREATE TABLE IF NOT EXISTS rp_invoices(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,issuer TEXT NOT NULL,debtor TEXT NOT NULL,amount INTEGER NOT NULL,reason TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'offen',created_at TEXT NOT NULL,paid_at TEXT)""")
+db.execute("""CREATE TABLE IF NOT EXISTS rp_payout_requests(id INTEGER PRIMARY KEY AUTOINCREMENT,gid TEXT NOT NULL,uid TEXT NOT NULL,amount INTEGER NOT NULL,status TEXT NOT NULL DEFAULT 'offen',created_at TEXT NOT NULL,completed_at TEXT)""")
 db.commit()
 
-RP_SALARIES={"Polizei":850,"Feuerwehr":800,"Rettungsdienst":800,"ADAC":650,"Verwaltung":900,"Zivilisten":300,"Justiz":900,"Mechaniker":650}
+RP_SALARIES={job:500 for job in ["Polizei","Feuerwehr","Rettungsdienst","ADAC","Verwaltung","Crime","Justiz","Mechaniker"]}
 
 def ensure_wallet(gid,uid):
-    db.execute("INSERT OR IGNORE INTO rp_wallets(gid,uid,cash,bank,last_salary) VALUES(?,?,500,1500,NULL)",(str(gid),str(uid)))
+    db.execute("INSERT OR IGNORE INTO rp_wallets(gid,uid,cash,bank,last_salary) VALUES(?,?,1000,0,NULL)",(str(gid),str(uid)))
     db.commit()
     return db.execute("SELECT cash,bank,last_salary FROM rp_wallets WHERE gid=? AND uid=?",(str(gid),str(uid))).fetchone()
 
@@ -1071,6 +1072,53 @@ async def abheben(interaction: discord.Interaction,betrag: app_commands.Range[in
     db.commit();wallet_log(interaction.guild,interaction.user.id,None,"Abhebung",betrag)
     await interaction.response.send_message(f"{betrag:,} RLP$ wurden abgehoben.".replace(",","."),ephemeral=True)
 
+@bot.tree.command(name="auszahlung",description="Beantragt eine Auszahlung ins Roblox-RP-Spiel")
+async def auszahlung(interaction: discord.Interaction, betrag: app_commands.Range[int,1,1000000]):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.", ephemeral=True)
+    cash, bank, _ = ensure_wallet(interaction.guild.id, interaction.user.id)
+    if bank < betrag:
+        return await interaction.response.send_message("Dein Bankguthaben reicht fuer diesen Antrag nicht aus.", ephemeral=True)
+    support = interaction.guild.get_role(int(cfg("support_role") or 0)) if cfg("support_role") else None
+    db.execute("UPDATE rp_wallets SET bank=bank-? WHERE gid=? AND uid=?", (betrag, str(interaction.guild.id), str(interaction.user.id)))
+    cur = db.execute("INSERT INTO rp_payout_requests(gid,uid,amount,created_at) VALUES(?,?,?,?)",
+                     (str(interaction.guild.id), str(interaction.user.id), betrag, datetime.now(timezone.utc).isoformat()))
+    db.commit()
+    request_id = cur.lastrowid
+    wallet_log(interaction.guild, interaction.user.id, None, "Roblox-Auszahlung beantragt", betrag, f"Antrag #{request_id}")
+    ping = support.mention if support else "@here"
+    await interaction.channel.send(f"{ping} **Roblox-Auszahlung #{request_id}**\\nMitglied: {interaction.user.mention}\\nBetrag: **{betrag:,} RLP$**\\nStatus: **Offen**\\nBitte im Roblox-Spiel auszahlen und danach /auszahlung-erledigt mit Antrags-ID {request_id} nutzen.".replace(",", "."))
+    await interaction.response.send_message(f"Dein Antrag #{request_id} ueber {betrag:,} RLP$ wurde erstellt. Das Geld wurde bis zur Bearbeitung von deinem Bankkonto reserviert.".replace(",", "."), ephemeral=True)
+
+@bot.tree.command(name="auszahlung-erledigt",description="Bestaetigt eine manuell ausgezahlte Roblox-RP-Auszahlung")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def auszahlung_erledigt(interaction: discord.Interaction, antrags_id: app_commands.Range[int,1,2147483647]):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.", ephemeral=True)
+    row = db.execute("SELECT uid,amount,status FROM rp_payout_requests WHERE id=? AND gid=?", (antrags_id, str(interaction.guild.id))).fetchone()
+    if not row or row[2] != "offen":
+        return await interaction.response.send_message("Offener Auszahlungsantrag nicht gefunden.", ephemeral=True)
+    db.execute("UPDATE rp_payout_requests SET status='ausgezahlt',completed_at=? WHERE id=? AND gid=?", (datetime.now(timezone.utc).isoformat(), antrags_id, str(interaction.guild.id)))
+    db.commit()
+    member = interaction.guild.get_member(int(row[0]))
+    name = member.mention if member else f"<@{row[0]}>"
+    await interaction.response.send_message(f"Auszahlung #{antrags_id} fuer {name} ueber {row[1]:,} RLP$ als erledigt markiert.".replace(",", "."))
+
+@bot.tree.command(name="auszahlung-ablehnen",description="Lehnt einen Roblox-Auszahlungsantrag ab und erstattet das Geld")
+@app_commands.checks.has_permissions(manage_guild=True)
+async def auszahlung_ablehnen(interaction: discord.Interaction, antrags_id: app_commands.Range[int,1,2147483647], grund: str):
+    if not interaction.guild:
+        return await interaction.response.send_message("Nur auf einem Server verfuegbar.", ephemeral=True)
+    row = db.execute("SELECT uid,amount,status FROM rp_payout_requests WHERE id=? AND gid=?", (antrags_id, str(interaction.guild.id))).fetchone()
+    if not row or row[2] != "offen":
+        return await interaction.response.send_message("Offener Auszahlungsantrag nicht gefunden.", ephemeral=True)
+    ensure_wallet(interaction.guild.id, row[0])
+    db.execute("UPDATE rp_wallets SET bank=bank+? WHERE gid=? AND uid=?", (row[1], str(interaction.guild.id), row[0]))
+    db.execute("UPDATE rp_payout_requests SET status='abgelehnt',completed_at=? WHERE id=? AND gid=?", (datetime.now(timezone.utc).isoformat(), antrags_id, str(interaction.guild.id)))
+    db.commit()
+    wallet_log(interaction.guild, interaction.user.id, row[0], "Auszahlung erstattet", row[1], f"Antrag #{antrags_id}: {grund[:200]}")
+    await interaction.response.send_message(f"Antrag #{antrags_id} abgelehnt. {row[1]:,} RLP$ wurden zurueckerstattet.".replace(",", "."))
+
 @bot.tree.command(name="ueberweisen",description="Ueberweist RP-Geld an ein anderes Mitglied")
 @app_commands.describe(empfaenger="Mitglied, das Geld erhalten soll",betrag="Betrag in RLP$",verwendungszweck="RP-Verwendungszweck")
 async def ueberweisen(interaction: discord.Interaction,empfaenger: discord.Member,betrag: app_commands.Range[int,1,1000000],verwendungszweck: str="Private Ueberweisung"):
@@ -1085,7 +1133,7 @@ async def ueberweisen(interaction: discord.Interaction,empfaenger: discord.Membe
     await interaction.response.send_message(f"{betrag:,} RLP$ an {empfaenger.mention} ueberwiesen.".replace(",","."),ephemeral=True)
     await send_security_log(interaction.guild,f"RP-Ueberweisung: {interaction.user.mention} an {empfaenger.mention}: {betrag:,} RLP$".replace(",","."))
 
-@bot.tree.command(name="gehalt",description="Beantragt dein RP-Berufsgehalt (alle 12 Stunden)")
+@bot.tree.command(name="gehalt",description="Holt dein RP-Berufsgehalt (einmal pro Stunde)")
 async def gehalt(interaction: discord.Interaction):
     if not interaction.guild:return await interaction.response.send_message("Nur auf einem Server verfuegbar.",ephemeral=True)
     role_map=configured_job_roles(interaction.guild)
@@ -1096,11 +1144,11 @@ async def gehalt(interaction: discord.Interaction):
     row=db.execute("SELECT last_salary FROM rp_wallets WHERE gid=? AND uid=?",(str(interaction.guild.id),str(interaction.user.id))).fetchone()
     now=datetime.now(timezone.utc)
     if row[0]:
-        remaining=43200-(now-datetime.fromisoformat(row[0])).total_seconds()
+        remaining=3600-(now-datetime.fromisoformat(row[0])).total_seconds()
         if remaining>0:return await interaction.response.send_message(f"Dein naechstes Gehalt ist in {int(remaining)//3600} Std. {(int(remaining)%3600)//60} Min. verfuegbar.",ephemeral=True)
     db.execute("UPDATE rp_wallets SET bank=bank+?,last_salary=? WHERE gid=? AND uid=?",(amount,now.isoformat(),str(interaction.guild.id),str(interaction.user.id)))
     db.commit();wallet_log(interaction.guild,interaction.user.id,None,"Gehaltszahlung",amount,job_name)
-    await interaction.response.send_message(f"Gehaltszahlung fuer {job_name}: {amount:,} RLP$ aufs Bankkonto.".replace(",","."),ephemeral=True)
+    await interaction.response.send_message(f"Gehaltszahlung fuer {job_name}: {amount:,} RLP$ aufs Bankkonto. Naechstes Gehalt in einer Stunde.".replace(",","."),ephemeral=True)
 
 @bot.tree.command(name="rechnung",description="Stellt einem Mitglied eine RP-Rechnung")
 @app_commands.describe(empfaenger="Rechnungsempfaenger",betrag="Betrag in RLP$",grund="Rechnungsgrund")
